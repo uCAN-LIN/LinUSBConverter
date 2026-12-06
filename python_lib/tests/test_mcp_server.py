@@ -78,3 +78,27 @@ def test_rejects_bad_input():
                  lambda: srv.send_frame("0x10", "00 11 22 33 44 55 66 77 88")):
         with pytest.raises(ToolError):
             call()
+
+
+def test_device_timestamps_set_frame_time_and_unwrap(monkeypatch):
+    """Firmware 3.10 'Z1' stamps (ms, wrap at 60000) replace the PC arrival time;
+    the wrap is resolved against the PC clock, also across a gap over 60 s."""
+    clock = iter([100.0, 100.037, 230.05])
+    monkeypatch.setattr(srv.time, "monotonic", lambda: next(clock))
+    link = srv.Link(None)
+    link.device_ts = True
+    a = link.frame("t00C10AEA50")     # 59984 ms
+    b = link.frame("t00C10B000E")     # 14 ms: wrapped, 30 ms after a
+    c = link.frame("t00C10C271E")     # 10014 ms: 130 s after b (two wraps)
+    assert round((b.t - a.t) * 1000) == 30
+    assert round((c.t - b.t) * 1000) == 130000
+
+
+def test_monitor_uses_device_timestamps():
+    """The mock bus runs 20 ms slots; with device timestamps the period is exact."""
+    r = srv.monitor_bus(0.5)
+    ids = {row["id"]: row for row in r["ids"]}
+    assert 19.0 <= ids["0x0C"]["period_ms"] <= 21.0
+    conv_ser = srv.MockSerial()
+    conv_ser.write(b"Z1\r")
+    assert conv_ser.ts

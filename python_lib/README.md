@@ -75,13 +75,15 @@ lin = LUC(port, timeout=0.02, baudrate=9600)
 
 | Method | Sends | Returns | Notes |
 |--------|-------|---------|-------|
-| `requestFirmwareVersion()` | `v` | firmware string, e.g. `"0303"` | |
+| `requestFirmwareVersion()` | `v` | firmware string, e.g. `"030A"` (3.10) | |
 | `close()` | `C` | `True` on ack | Returns the converter to CONFIG state. Safe to call first. |
 | `highSpeed()` | `S1` | `True` on ack | 19200 baud LIN bus. |
 | `lowSpeed()` | `S2` | `True` on ack | 9600 baud LIN bus. |
 | `openAsMaster()` | `O` | `True` on ack | |
 | `openAsSlave()` | `L` | `True` on ack | |
 | `openAsMonitor()` | `l` | `True` on ack | |
+| `setChecksum(mode)` | `r30`/`r31`/`r32` | `True` on ack | `'enhanced'` (LIN 2.x, default), `'classic'` (LIN 1.x) or `'auto'` (accept both; firmware 3.10+). Kept until power off. |
+| `enableTimestamps(on=True)` | `Z1`/`Z0` | `True` on ack | Frames get `.timestamp`: frame start in ms, 0-59999, wraps every 60 s (firmware 3.10+). Kept until power off: call `enableTimestamps(False)` before handing the converter to another program. |
 | `addTransmitFrameToTable(id, data)` | `t…` | `True` on ack | Register a frame the node will send. `data` is `bytes` (preferred) or `int`. |
 | `addReceptionFrameToTable(id, length)` | `r…` | `True` on ack | Register a frame id (and its byte `length`) the node should receive. |
 
@@ -101,7 +103,8 @@ lin = LUC(port, timeout=0.02, baudrate=9600)
 | `set_frame_rx_handler(fn)` | On **every** received frame. |
 | `set_new_frame_rx_handler(fn)` | Only when a frame's **data changed** since the last time that id was seen. |
 
-The handler receives a frame object with `.id` (int) and `.data` (bytes).
+The handler receives a frame object with `.id` (int), `.data` (bytes) and
+`.timestamp` (ms from the converter, or `None` when timestamps are off).
 Handlers run in the rx thread.
 
 ---
@@ -227,8 +230,11 @@ uvx ucan-lin-mcp --mock              # simulated bus, no hardware
 
 Notes:
 
-- The server reads the serial port directly rather than through `LUC`, so
-  each frame gets a host timestamp.
+- The server reads the serial port directly rather than through `LUC`. With
+  firmware 3.10+ it turns on the converter's timestamps (`Z1`) for the call
+  and off again afterwards, so periods and change times have 1 ms resolution
+  without USB jitter; with older firmware each frame gets a host timestamp.
+- `checksum="auto"` (firmware 3.10+) accepts classic and enhanced frames.
 - The converter drops frames whose checksum type does not match its setting,
   so a bus can look silent in monitor mode until `detect_bus` finds the right
   combination.
@@ -344,14 +350,18 @@ Commands are ASCII, terminated by `\r`. Replies are terminated by `\r`.
 | `O` / `L` / `l` | open master / slave / monitor | `\r` |
 | `C` | close (back to config) | `\r` |
 | `S1` / `S2` | bus speed 19200 / 9600 | `\r` |
+| `r30` / `r31` / `r32` | checksum enhanced / classic / auto (3.10+) | `Z\r` |
+| `Z1` / `Z0` | frame timestamps on / off (3.10+) | `\r` |
 | `t0<id><len><data…>` | transmit frame (table entry, or immediate in monitor) | `z\r` |
 | `r0<id><len>` | reception table entry | `z\r` |
 | `r1ff0` | start schedule / reception (sent by `enable()`) | `z\r` |
 | `r2ff0` | stop (sent by `disable()`) | `z\r` |
-| received frame | reported by the device | `t0<id><len><data…>\r` |
+| received frame | reported by the device | `t0<id><len><data…>[<ms>]\r` |
 
 `<id>` is 2 hex digits, `<len>` is 1 hex digit (0–8), `<data…>` is `len` bytes
-as hex pairs.
+as hex pairs. `<ms>` (only after `Z1`) is 4 hex digits, the frame start in ms,
+`0000`-`EA5F`. Tools that parse id, length and data and ignore the rest (like
+uCCBViewer) keep working with timestamps on.
 
 ## More info
 

@@ -83,6 +83,18 @@ def frame_line(fid: int, data: bytes) -> str:
     return f"t0{fid:02x}{len(data)}{data.hex()}"
 
 
+TS_WRAP_MS = 60000             # firmware 3.10 'Z1' timestamps: ms, 0000-EA5F
+
+
+def frame_timestamp(line: str) -> int | None:
+    """The 4-digit ms timestamp after the data ('Z1', firmware 3.10+), else None."""
+    try:
+        rest = line[5 + 2 * int(line[4], 16):]
+        return int(rest, 16) if len(rest) == 4 else None
+    except (ValueError, IndexError):
+        return None
+
+
 class Link:
     """One open session: send commands, collect frames with timestamps."""
 
@@ -90,6 +102,25 @@ class Link:
         self.ser = ser
         self.buf = b""
         self.pending: list[str] = []
+        self.device_ts = False     # frames carry the converter's ms timestamp
+        self._ref: tuple[float, int] | None = None   # (PC time, unwrapped device ms)
+
+    def frame(self, line: str) -> Frame | None:
+        """Parse a frame line. With device timestamps the frame time is the
+        converter's (frame start, 1 ms resolution, no USB jitter), placed on
+        the PC clock; the 60 s wrap is resolved against the PC clock, so any
+        gap between frames is handled."""
+        f = parse_frame(line)
+        ms = frame_timestamp(line) if (f and self.device_ts) else None
+        if ms is None:
+            return f
+        if self._ref is None:
+            self._ref = (f.t, ms)
+        ref_t, ref_ms = self._ref
+        expected = ref_ms + (f.t - ref_t) * 1000.0
+        ms += TS_WRAP_MS * round((expected - ms) / TS_WRAP_MS)
+        f.t = ref_t + (ms - ref_ms) / 1000.0
+        return f
 
     def _lines(self, timeout: float) -> list[str]:
         """Return complete lines received within timeout (may be empty)."""
@@ -119,12 +150,12 @@ class Link:
         raise ToolError(f"converter did not answer {line!r}")
 
     def read_frames(self, duration_s: float) -> list[Frame]:
-        frames = [f for f in map(parse_frame, self.pending) if f]
+        frames = [f for f in map(self.frame, self.pending) if f]
         self.pending.clear()
         end = time.monotonic() + duration_s
         while time.monotonic() < end:
             for ln in self._lines(min(0.05, max(0.0, end - time.monotonic()))):
-                f = parse_frame(ln.lstrip("zZ\x07"))
+                f = self.frame(ln.lstrip("zZ\x07"))
                 if f:
                     frames.append(f)
         # the firmware reports an empty 0x3F header when reception starts or
@@ -176,6 +207,8 @@ class Converter:
                     raise ToolError("checksum 'auto' needs firmware 3.10 or later")
                 if link.command({"enhanced": "t30", "classic": "t31", "auto": "t32"}[checksum]) != "Z":
                     raise ToolError("converter rejected the checksum mode")
+                if fw_at_least(fw, 0x030A):
+                    link.device_ts = link.command("Z1") == ""
                 if link.command({"master": "O", "slave": "L", "monitor": "l"}[mode]) != "":
                     raise ToolError(f"converter rejected {mode} mode")
                 for fid, data in (transmit or {}).items():
@@ -197,7 +230,7 @@ class Converter:
                 try:
                     # one command per write: the firmware handles only one
                     # command per USB packet
-                    for cmd in (b"r2ff0\r", b"C\r"):
+                    for cmd in (b"r2ff0\r", b"C\r") + ((b"Z0\r",) if link.device_ts else ()):
                         ser.write(cmd)
                         time.sleep(0.03)
                     ser.close()
@@ -258,6 +291,7 @@ class MockSerial:
     def __init__(self):
         self.out = b""
         self.speed, self.classic, self.mode = 19200, False, "master"
+        self.ts = False
         self.running, self.receive, self.next_slot, self.t0 = False, {}, 0.0, time.monotonic()
 
     def _bus(self, t: float) -> dict[int, bytes]:
@@ -276,7 +310,9 @@ class MockSerial:
                 bus = self._bus(self.next_slot)
                 for fid, data in bus.items():
                     if self.mode == "monitor" or fid in self.receive:
-                        self.out += f"t0{fid:02X}{len(data)}{data.hex().upper()}\r".encode()
+                        stamp = (f"{int((self.next_slot - self.t0) * 1000) % 60000:04X}"
+                                 if self.ts else "")
+                        self.out += f"t0{fid:02X}{len(data)}{data.hex().upper()}{stamp}\r".encode()
                 self.next_slot += 0.02
         else:
             self.next_slot = now
@@ -297,6 +333,9 @@ class MockSerial:
             return ""
         if c == "v":
             return "v030A"
+        if c == "Z":
+            self.ts = line[1:2] == "1"
+            return ""
         if c == "S":
             self.speed = 9600 if line[1:2] == "2" else 19200
             return ""
