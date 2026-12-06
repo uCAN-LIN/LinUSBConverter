@@ -138,8 +138,8 @@ void open_lin_slave_rx_header(l_u8 rx_byte)
 				} else
 				{
 					/* checksum calculation */
-					if (rx_byte == open_lin_data_layer_checksum(open_lin_data_layer_frame.pid,
-							open_lin_data_layer_frame.lenght, open_lin_slave_data_buff))
+					if (open_lin_data_layer_checksum_ok(open_lin_data_layer_frame.pid,
+							open_lin_data_layer_frame.lenght, open_lin_slave_data_buff, rx_byte) == l_true)
 					{
 						/* valid checksum, copy frame from internal buffer*/
 						open_lin_memcpy(open_lin_data_layer_frame.data_ptr,open_lin_slave_data_buff,open_lin_data_layer_frame.lenght);

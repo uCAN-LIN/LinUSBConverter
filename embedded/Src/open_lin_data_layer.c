@@ -19,13 +19,13 @@ open_lin_pid_t open_lin_data_layer_parity(open_lin_pid_t pid) {
     return result;
 }
 
-open_lin_checksum_t open_lin_data_layer_checksum(open_lin_pid_t pid, l_u8 lenght, const l_u8* data_ptr)
+static open_lin_checksum_t open_lin_data_layer_sum(open_lin_pid_t pid, l_u8 lenght, const l_u8* data_ptr, l_bool classic)
 {
 	l_u8 i = 0;
 	l_u16 result;
 
-	/* diagnostic request have classic checksum, others too when classic mode is selected */
-	if ((classicChecksum != 0) || (pid == OPEN_LIN_DIAG_REQUEST) || (pid == OPEN_LIN_DIAG_RESPONSE))
+	/* diagnostic frames always have classic checksum */
+	if ((classic != l_false) || (pid == OPEN_LIN_DIAG_REQUEST) || (pid == OPEN_LIN_DIAG_RESPONSE))
 	{
 		result = 0;
 	} else {
@@ -44,4 +44,20 @@ open_lin_checksum_t open_lin_data_layer_checksum(open_lin_pid_t pid, l_u8 lenght
 		}
 	}
 	return (open_lin_checksum_t)(~result);
+}
+
+/* Checksum to send: classic in classic mode, enhanced in enhanced and auto mode. */
+open_lin_checksum_t open_lin_data_layer_checksum(open_lin_pid_t pid, l_u8 lenght, const l_u8* data_ptr)
+{
+	return open_lin_data_layer_sum(pid, lenght, data_ptr, (l_bool)(classicChecksum == OPEN_LIN_CHECKSUM_CLASSIC));
+}
+
+/* Check a received checksum. In auto mode both classic and enhanced are accepted. */
+l_bool open_lin_data_layer_checksum_ok(open_lin_pid_t pid, l_u8 lenght, const l_u8* data_ptr, open_lin_checksum_t rx)
+{
+	if (rx == open_lin_data_layer_checksum(pid, lenght, data_ptr))
+	{
+		return l_true;
+	}
+	return (l_bool)((classicChecksum == OPEN_LIN_CHECKSUM_AUTO) && (rx == open_lin_data_layer_sum(pid, lenght, data_ptr, l_true)));
 }

@@ -11,7 +11,7 @@
 #include "open_lin_slave_data_layer.h"
 
 #define VERSION_FIRMWARE_MAJOR 3
-#define VERSION_FIRMWARE_MINOR 9
+#define VERSION_FIRMWARE_MINOR 10
 
 #define VERSION_HARDWARE_MAJOR 0
 #define VERSION_HARDWARE_MINOR 1
@@ -26,9 +26,10 @@
 extern uint8_t slcan_state;
 
 void slcanClose();
-uint8_t slcanReciveCanFrame(open_lin_frame_slot_t *pRxMsg);
+uint8_t slcanReciveCanFrame(open_lin_frame_slot_t *pRxMsg, uint32_t start_tick);
 int slCanProccesInput(uint8_t ch);
 void slCanCheckCommand();
+void slcanTxPump(void);
 void slCanHandler(uint8_t time_passed_ms);
 
 uint8_t parseHex(uint8_t* line, uint8_t len, uint32_t* value) ;

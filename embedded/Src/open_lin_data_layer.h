@@ -23,6 +23,11 @@ typedef struct {
 
 extern open_lin_pid_t open_lin_data_layer_parity(open_lin_pid_t pid);
 extern open_lin_checksum_t open_lin_data_layer_checksum(open_lin_pid_t pid, l_u8 lenght,const l_u8* data_ptr);
-extern l_u8 classicChecksum; /**< 1: classic checksum for all frames (LIN 1.x), 0: enhanced. Set by slcan 't31'/'t30'. */
+extern l_bool open_lin_data_layer_checksum_ok(open_lin_pid_t pid, l_u8 lenght, const l_u8* data_ptr, open_lin_checksum_t rx);
+
+#define OPEN_LIN_CHECKSUM_ENHANCED 0 /**< LIN 2.x, default */
+#define OPEN_LIN_CHECKSUM_CLASSIC  1 /**< LIN 1.x, all frames */
+#define OPEN_LIN_CHECKSUM_AUTO     2 /**< receive: accept classic or enhanced; transmit: enhanced */
+extern l_u8 classicChecksum; /**< OPEN_LIN_CHECKSUM_*, set by slcan 'r30'/'r31'/'r32' ('t3x' too). Diagnostic frames 0x3C/0x3D are always classic. */
 
 #endif /* OPEN_LIN_OPEN_LIN_DATA_LAYER_H_ */

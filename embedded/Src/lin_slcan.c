@@ -141,6 +141,8 @@ static l_u8 slcan_lin_slave_state_data_count;
 static uint8_t slcan_lin_data_array[9];
 static t_open_lin_data_layer_frame open_lin_data_layer_frame;
 uint32_t slcan_lin_timeout_counter = 0;
+extern volatile uint32_t lin_break_tick;
+static uint32_t slcan_lin_frame_tick; /* start (break) of the frame being received */
 
 void lin_slcan_reset(void){
 	slcan_lin_slave_state = OPEN_LIN_SLAVE_IDLE;
@@ -156,12 +158,12 @@ void lin_slcan_rx_handler(t_open_lin_data_layer_frame *f)
 	lin_slcan_slot.data_ptr = f->data_ptr;
 	lin_slcan_slot.frame_type = OPEN_LIN_FRAME_TYPE_RECEIVE;
 	lin_slcan_slot.data_length = f->lenght;
-	slcanReciveCanFrame(&lin_slcan_slot);
+	slcanReciveCanFrame(&lin_slcan_slot, slcan_lin_frame_tick);
 }
 
 void open_lin_on_rx_frame(open_lin_frame_slot_t *slot)
 {
-	slcanReciveCanFrame(slot);
+	slcanReciveCanFrame(slot, lin_break_tick);
 }
 
 void lin_slcan_rx_timeout_handler()
@@ -177,8 +179,9 @@ void lin_slcan_rx_timeout_handler()
 		{
 			open_lin_data_layer_frame.lenght = slcan_lin_slave_state_data_count - 1;
 			/* checksum calculation */
-			if (slcan_lin_data_array[open_lin_data_layer_frame.lenght] == open_lin_data_layer_checksum(open_lin_data_layer_frame.pid & OPEN_LIN_ID_MASK,
-					open_lin_data_layer_frame.lenght, open_lin_data_layer_frame.data_ptr)) /* TODO remove from interrupt possible function */
+			if (open_lin_data_layer_checksum_ok(open_lin_data_layer_frame.pid & OPEN_LIN_ID_MASK,
+					open_lin_data_layer_frame.lenght, open_lin_data_layer_frame.data_ptr,
+					slcan_lin_data_array[open_lin_data_layer_frame.lenght]) == l_true)
 			{
 				/* valid checksum */
 				lin_slcan_rx_handler(&open_lin_data_layer_frame);
@@ -197,6 +200,7 @@ void lin_slcan_skip_header_reception(uint8_t pid)
 	slcan_lin_slave_state = OPEN_LIN_SLAVE_DATA_RX;
 	open_lin_data_layer_frame.pid = pid;
 	open_lin_data_layer_frame.data_ptr = slcan_lin_data_array;
+	slcan_lin_frame_tick = lin_break_tick;
 	slcan_lin_timeout_counter = HAL_GetTick();
 }
 
@@ -217,6 +221,7 @@ void lin_slcan_rx(l_u8 rx_byte)
 			lin_slcan_rx_timeout_handler();
 		}
 		lin_slcan_reset();
+		slcan_lin_frame_tick = lin_break_tick;
 		slcan_lin_slave_state = OPEN_LIN_SLAVE_PID_RX;
 		#ifdef OPEN_LIN_AUTO_BAUND
 			open_lin_hw_set_auto_baud();
@@ -269,8 +274,8 @@ void lin_slcan_rx(l_u8 rx_byte)
 				{
 					open_lin_data_layer_frame.lenght = slcan_lin_slave_state_data_count;
 					/* checksum calculation */
-					if (rx_byte == open_lin_data_layer_checksum(open_lin_data_layer_frame.pid & OPEN_LIN_ID_MASK,
-							open_lin_data_layer_frame.lenght, open_lin_data_layer_frame.data_ptr)) /* TODO remove from interrupt possible function */
+					if (open_lin_data_layer_checksum_ok(open_lin_data_layer_frame.pid & OPEN_LIN_ID_MASK,
+							open_lin_data_layer_frame.lenght, open_lin_data_layer_frame.data_ptr, rx_byte) == l_true)
 					{
 						/* valid checksum */
 						lin_slcan_rx_handler(&open_lin_data_layer_frame);

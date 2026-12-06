@@ -30,6 +30,10 @@ def test_wrong_speed_sees_nothing_and_detect_finds_it():
     assert (best["speed"], best["checksum"]) == (19200, "enhanced")
 
 
+def test_auto_checksum_sees_enhanced_bus():
+    assert srv.monitor_bus(0.3, checksum="auto")["frames"] > 0
+
+
 def test_ldf_decode_is_lsb_first():
     srv.load_ldf("mock")
     v = srv.decode_frame("0x0C", "05 28")["signals"]

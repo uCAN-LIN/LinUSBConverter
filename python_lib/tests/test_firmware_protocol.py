@@ -31,6 +31,7 @@ class Dongle:
         time.sleep(0.05)
         self.cmd("C")
         self.cmd("r30")  # checksum mode survives 'C', back to enhanced
+        self.cmd("Z0")   # so do timestamps
         self.ser.reset_input_buffer()
 
     def start(self):
@@ -70,6 +71,17 @@ def frames(buf):
             pass
         junk.append(l)
     return out, junk
+
+
+def stamped(buf):
+    """Parse 't0IILdataTTTT' reports (timestamps on) -> [(id, DATA_HEX, ms)]."""
+    out = []
+    for l in buf.decode("ascii", "replace").split("\r"):
+        if l.startswith("t") and len(l) >= 9:
+            n = int(l[4], 16)
+            if len(l) == 5 + 2 * n + 4:
+                out.append((int(l[2:4], 16), l[5:5 + 2 * n].upper(), int(l[-4:], 16)))
+    return out
 
 
 def payload(fid, n):
@@ -144,6 +156,22 @@ def test_table_holds_16_rows_and_rejects_17th(dongle):
 
 def test_invalid_custom_baudrate_rejected(dongle):
     assert b"Z" not in dongle.cmd("t04ZZZZ")
+
+
+def test_commands_in_one_usb_packet(dongle):
+    """slcand writes "C\rS1\r" at once; firmware 3.9 ran only the last command."""
+    dongle.cmd("l")                       # open, so the 'C' matters
+    reply = dongle.cmd("C\rS1\rv")
+    assert reply.startswith(b"\r\rv") and reply.endswith(b"\r"), reply
+    assert dongle.cmd("L") == b"\r"       # closed by the queued 'C', so 'L' is accepted
+
+
+def test_timestamp_and_auto_checksum_commands(dongle):
+    assert dongle.cmd("Z1") == b"\r"
+    assert dongle.cmd("Z0") == b"\r"
+    assert dongle.cmd("r32") == b"Z\r"
+    assert dongle.cmd("t32") == b"Z\r"
+    assert dongle.cmd("r30") == b"Z\r"
 
 
 # --------------------------------------------------------------------------- #
@@ -395,3 +423,138 @@ def test_slave_ignores_header_with_bad_parity(pair):
     m.cmd("S1")
     assert len(f.get(0x01, [])) >= 20 and set(f[0x01]) == {BAD_PARITY_DATA}
     assert 0x03 not in f
+
+
+# --------------------------------------------------------------------------- #
+# Two dongles: firmware 3.10 - timestamps, auto checksum, 'L' without rows
+# --------------------------------------------------------------------------- #
+def test_monitor_timestamps_follow_schedule(pair):
+    """'Z1' appends the frame start in ms; a 100 ms slot must show 100 ms steps."""
+    m, mon = pair
+    mon.cmd("S1")
+    assert mon.cmd("Z1") == b"\r"
+    mon.cmd("l")
+    m.cmd("S1")
+    m.cmd("O")
+    assert_acked(m.cmd("T00A643001A5"))
+    mon.drain()
+    m.start()
+    time.sleep(1.5)
+    got = [f for f in stamped(mon.drain()) if f[0] == 0x0A]
+    assert len(got) >= 10 and {d for _, d, _ in got} == {"A5"}
+    steps = [(b[2] - a[2]) % 60000 for a, b in zip(got, got[1:])]
+    assert all(95 <= st <= 105 for st in steps), steps
+
+
+def test_monitor_auto_checksum_sees_both_types(pair):
+    """A monitor in 'r32' reports classic and enhanced frames; in 'r30' only enhanced."""
+    tx, mon = pair
+    for d in (tx, mon):
+        d.cmd("S1")
+        d.cmd("l")
+
+    def send_both():
+        mon.drain()
+        tx.cmd("r30")
+        assert ack(tx.cmd("t0221E1", wait=0.1))[:1] == [b"z"]   # enhanced
+        tx.cmd("r31")
+        assert ack(tx.cmd("t0231C1", wait=0.1))[:1] == [b"z"]   # classic
+        tx.cmd("r30")
+        time.sleep(0.1)
+        return frames(mon.drain())[0]
+
+    assert mon.cmd("r32") == b"Z\r"
+    f = send_both()
+    assert f.get(0x22) == ["E1"] and f.get(0x23) == ["C1"]
+    mon.cmd("r30")
+    f = send_both()
+    assert f.get(0x22) == ["E1"] and 0x23 not in f
+
+
+@pytest.mark.parametrize("speed", SPEEDS)
+def test_slave_without_rows_listens_like_monitor(pair, speed):
+    """GitHub issue #11: slcand -l sends 'L'. Without slave rows the converter must
+    report the bus traffic like the monitor (3.9 reported nothing)."""
+    m, s = pair
+    s.cmd(speed)
+    assert s.cmd("L") == b"\r"
+    m.cmd(speed)
+    m.cmd("O")
+    assert_acked(m.cmd("t0013112233"), m.cmd("r0042"))
+    s.drain()
+    m.start()
+    time.sleep(1)
+    f, junk = frames(s.drain())
+    assert not junk
+    assert set(f.get(0x01, [])) == {"112233"} and len(f[0x01]) >= 10
+    assert set(f.get(0x04, [])) == {""}      # unanswered header
+
+
+def test_slcand_style_open_of_a_running_converter(pair):
+    """slcand -l -s1 on a converter left open: 'C\rS1\r' in one write, then 'L'."""
+    m, s = pair
+    s.cmd("S1")
+    s.cmd("l")                                   # left open by a previous program
+    s.ser.write(b"C\rS1\r")
+    time.sleep(0.05)
+    assert s.cmd("L") .endswith(b"\r")
+    m.cmd("S1")
+    m.cmd("O")
+    assert_acked(m.cmd("t0011A5"))
+    s.drain()
+    m.start()
+    time.sleep(0.5)
+    f, _ = frames(s.drain())
+    assert set(f.get(0x01, [])) == {"A5"}
+
+
+def test_commands_during_busy_bus_keep_lines_intact(pair):
+    """Frame reports (interrupts) and command replies (main loop) used one output
+    buffer: a frame arriving while a reply was built could garble the line, and an
+    interrupt waiting for USB could hang the converter (fixed in 3.10)."""
+    m, mon = pair
+    mon.cmd("S1")
+    mon.cmd("l")
+    m.cmd("S1")
+    m.cmd("O")
+    rows = [f"T0{i:02X}0A100{8}{payload(i, 8)}" for i in range(1, 5)]   # 4 x 8 bytes, 10 ms apart
+    assert_acked(*[m.cmd(r) for r in rows])
+    m.start()
+    time.sleep(0.2)
+    buf = b""
+    for _ in range(200):
+        mon.ser.write(b"v\r")
+        buf += mon.ser.read(mon.ser.in_waiting or 1)
+    time.sleep(0.3)
+    buf += mon.drain()
+    lines = buf.split(b"\r")[:-1]
+    replies = [l for l in lines if l.startswith(b"v")]
+    bad = [l for l in lines if not (l.startswith(b"v") and len(l) == 5)
+           and not (l.startswith(b"t") and len(l) == 5 + 2 * int(l[4:5] or b"0", 16))]
+    assert not bad, bad[:5]
+    assert len(replies) == 200
+    f, _ = frames(b"\r".join(l for l in lines if l.startswith(b"t")) + b"\r")
+    assert all(set(f.get(i, [])) == {payload(i, 8)} for i in range(1, 5)), f.keys()
+    assert sum(len(v) for v in f.values()) >= 50
+
+
+def test_port_closed_while_monitor_busy_then_reopened(pair):
+    """A program that closes the port without 'C' while frames stream in: the PC
+    stops reading, and firmware 3.9 then hung inside the UART interrupt waiting
+    for USB (replug needed). From 3.10 frames are dropped and it answers on reopen.
+    On older firmware this test leaves the monitor dongle hung until replugged."""
+    m, mon = pair
+    m.cmd("S1")
+    m.cmd("O")
+    assert_acked(*[m.cmd(f"T0{i:02X}0A1008{payload(i, 8)}") for i in range(1, 5)])
+    mon.cmd("S1")
+    mon.cmd("l")
+    m.start()
+    time.sleep(0.5)
+    port = mon.ser.port
+    mon.ser.close()
+    time.sleep(3)
+    mon.ser = serial.Serial(port, 115200, timeout=0.1, write_timeout=1)
+    mon.drain()
+    assert ack(mon.cmd("C", wait=0.2)) == [b""]
+    assert mon.cmd("v").startswith(b"v")

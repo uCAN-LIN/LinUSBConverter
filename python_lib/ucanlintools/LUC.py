@@ -16,9 +16,13 @@ class LINFrame:
         frame id
     data: bytearray
         frame data as byte array
+    timestamp: int or None
+        frame start in ms, 0-59999 (wraps every 60 s), when timestamps are
+        enabled with enableTimestamps() (firmware 3.10 and later), else None
     """
     id = 0
     data = bytearray()
+    timestamp = None
 
 
 class LUC:
@@ -91,7 +95,13 @@ class LUC:
         self.flushData(data)
         if self.__running:
             return True
-        return self.ser.readline().decode("utf-8") == expected
+        # Frames already on the bus (monitor, or slave mode without rows on
+        # firmware 3.10) can arrive before the reply: skip them.
+        for _ in range(50):
+            line = self.ser.readline().decode("utf-8", "replace")
+            if not line.startswith('t'):
+                return line == expected
+        return False
 
     def requestFirmwareVersion(self):
         self.flushData(b'v\r')
@@ -117,6 +127,18 @@ class LUC:
     def openAsMonitor(self):
         """Open LIN Converter in monitor mode"""
         return self.__command(b'l\r', '\r')
+
+    def setChecksum(self, mode):
+        """Checksum type: 'enhanced' (LIN 2.x, default), 'classic' (LIN 1.x)
+        or 'auto' (received frames may use either, sent frames are enhanced;
+        firmware 3.10 and later). Kept until power off."""
+        cmd = {'enhanced': b'r30\r', 'classic': b'r31\r', 'auto': b'r32\r'}[mode]
+        return self.__command(cmd, 'Z\r')
+
+    def enableTimestamps(self, enable=True):
+        """Add the frame start time in ms (0-59999) to every received frame,
+        as LINFrame.timestamp. Firmware 3.10 and later. Kept until power off."""
+        return self.__command(b'Z1\r' if enable else b'Z0\r', '\r')
 
     def close(self):
         """Close LIN connection"""
@@ -244,7 +266,7 @@ class LUC:
 
     @staticmethod
     def _parse_frame_line(line):
-        """Parse a received 't0<id><len><data>' line into a LINFrame.
+        """Parse a received 't0<id><len><data>[<timestamp>]' line into a LINFrame.
 
         Command replies ('z', 'Z', BEL) sharing the line are skipped. Returns
         None for anything that is not a well-formed frame.
@@ -266,6 +288,12 @@ class LUC:
         lf = LINFrame()
         lf.id = fid
         lf.data = data
+        rest = s[5 + 2 * n:]
+        if len(rest) == 4:
+            try:
+                lf.timestamp = int(rest, 16)
+            except ValueError:
+                pass
         return lf
 
     def deInitSerial(self):

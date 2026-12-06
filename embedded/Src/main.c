@@ -146,6 +146,7 @@ int main(void)
   while (1)
   {
 	  slCanCheckCommand();
+	  slcanTxPump();
   /* USER CODE END WHILE */
 
   /* USER CODE BEGIN 3 */
@@ -250,6 +251,7 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart){
 	extern LinType_t lin_type;
+	extern uint8_t master_frame_table_size;
 	uint8_t rbyte = Uart2RxFifo;
 	if (slcan_state == SLCAN_STATE_OPEN)
 	{
@@ -259,7 +261,15 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart){
 			open_lin_master_dl_rx(rbyte);
 			break;
 		case LIN_SLAVE:
-			open_lin_slave_rx_header(rbyte);
+			/* Slave without rows ('L' alone, as sent by slcand -l) listens like
+			 * the monitor. Only one handler may read the break flag: reading
+			 * it clears it. */
+			if (master_frame_table_size != 0)
+			{
+				open_lin_slave_rx_header(rbyte);
+				break;
+			}
+			/* fall through */
 		default: /* Monitor */
 			lin_slcan_rx(rbyte);
 			break;

@@ -28,48 +28,79 @@ static uint8_t terminator = SLCAN_CR;
 
 extern USBD_HandleTypeDef hUsbDeviceFS;
 
-uint8_t sl_frame[LINE_MAXLEN];
-uint8_t sl_frame_len=0;
-/**
-  * @brief  Adds data to send buffer
-  * @param  c - data to add
-  * @retval None
-  */
-static void slcanSetOutputChar(uint8_t c)
+/* One output line. Command replies are built in the main loop, frame reports
+ * in interrupts: each in its own line, so they cannot mix. */
+typedef struct {
+	uint8_t len;
+	uint8_t buf[LINE_MAXLEN];
+} sl_line_t;
+
+static sl_line_t reply; /* main loop only */
+
+static void lineChar(sl_line_t *l, uint8_t c)
 {
-	if (sl_frame_len < sizeof(sl_frame))
+	if (l->len < sizeof(l->buf))
 	{
-		sl_frame[sl_frame_len] = c;
-		sl_frame_len ++;
+		l->buf[l->len] = c;
+		l->len ++;
 	}
 }
 
-/**
-  * @brief  Add given nible value as hexadecimal string to bufferr
-  * @param  c - data to add
-  * @retval None
-  */
-static void slCanSendNibble(uint8_t ch)
+static void lineNibble(sl_line_t *l, uint8_t ch)
 {
-	ch = ch > 9 ? ch - 10 + 'A' : ch + '0';
-	slcanSetOutputChar(ch);
+	lineChar(l, ch > 9 ? ch - 10 + 'A' : ch + '0');
 }
 
-/**
-  * @brief  Add given byte value as hexadecimal string to buffer
-  * @param  value - data to add
-  * @retval None
-  */
-static void slcanSetOutputAsHex(uint8_t ch) {
-	slCanSendNibble(ch >> 4);
-	slCanSendNibble(ch & 0x0F);
+static void lineHex(sl_line_t *l, uint8_t ch)
+{
+	lineNibble(l, ch >> 4);
+	lineNibble(l, ch & 0x0F);
 }
 
-static void slcanOutputFlush(void)
+static void slcanSetOutputChar(uint8_t c) { lineChar(&reply, c); }
+static void slcanSetOutputAsHex(uint8_t ch) { lineHex(&reply, ch); }
+
+/* Transmit queue: whole lines go in (any context), only the main loop takes
+ * them out to USB. An interrupt never waits for USB: the USB interrupt has the
+ * same priority, so it could not run and the wait would never end. */
+static uint8_t tx_ring[256];          /* uint8_t indexes wrap at 256 */
+static volatile uint8_t tx_head, tx_tail;
+extern uint8_t UserTxBufferFS[];
+
+static uint8_t slcanQueue(const sl_line_t *l)
 {
-	while (((USBD_CDC_HandleTypeDef*)hUsbDeviceFS.pClassData)->TxState){;} //should change by hardware
-	while (CDC_Transmit_FS(sl_frame, sl_frame_len) != USBD_OK);
-    sl_frame_len = 0;
+	uint8_t i, ok;
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	ok = (l->len <= (uint8_t)(tx_tail - tx_head - 1));
+	if (ok)
+	{
+		for (i = 0; i < l->len; i++)
+		{
+			tx_ring[tx_head++] = l->buf[i];
+		}
+	}
+	__set_PRIMASK(primask);
+	return ok;
+}
+
+/* Main loop: send queued output, at most 63 bytes per USB packet. A short
+ * packet makes the host pass the data on at once. */
+void slcanTxPump(void)
+{
+	USBD_CDC_HandleTypeDef *hcdc = (USBD_CDC_HandleTypeDef*)hUsbDeviceFS.pClassData;
+	uint8_t n = 0;
+	if (hcdc == 0) return; /* USB not configured yet */
+	__disable_irq();
+	if ((hcdc->TxState == 0) && (tx_tail != tx_head))
+	{
+		while ((tx_tail != tx_head) && (n < 63))
+		{
+			UserTxBufferFS[n++] = tx_ring[tx_tail++];
+		}
+		CDC_Transmit_FS(UserTxBufferFS, n);
+	}
+	__enable_irq();
 }
 
 void slCanHandler(uint8_t time_passed_ms)
@@ -81,25 +112,44 @@ void slCanHandler(uint8_t time_passed_ms)
     }
 }
 
+/* Received bytes wait here for the main loop, so several commands sent in one
+ * USB packet (slcand sends "C\rS1\r" at once) are all executed. */
+#define SLCAN_RX_RING_SIZE 64 /* power of two */
+static uint8_t rx_ring[SLCAN_RX_RING_SIZE];
+static volatile uint8_t rx_ring_head; /* written by the USB interrupt */
+static volatile uint8_t rx_ring_tail; /* written by the main loop */
+
 /**
-  * @brief  Add to input buffer data from interfaces
+  * @brief  Add to input buffer data from interfaces (USB interrupt)
   * @param  ch - data to add
   * @retval None
   */
-static uint8_t command[LINE_MAXLEN];
 int slCanProccesInput(uint8_t ch)
 {
-	static uint8_t line[LINE_MAXLEN];
-	static uint8_t linepos = 0;
+    uint8_t next = (uint8_t)((rx_ring_head + 1) & (SLCAN_RX_RING_SIZE - 1));
+    if (next != rx_ring_tail) {
+        rx_ring[rx_ring_head] = ch;
+        rx_ring_head = next;
+    }
+    return 0;
+}
 
-    if (ch == SLCAN_CR) {
-        line[linepos] = 0;
-        memcpy(command,line,linepos + 1); // include terminator, stale bytes must not be parsed
-        linepos = 0;
-        return 1;
-    } else if (ch != SLCAN_LR) {
-        line[linepos] = ch;
-        if (linepos < LINE_MAXLEN - 1) linepos++;
+/* Main loop: returns 1 when a complete CR-terminated line is in command[] */
+static uint8_t command[LINE_MAXLEN];
+static uint8_t slCanGetLine(void)
+{
+    static uint8_t linepos = 0;
+    while (rx_ring_tail != rx_ring_head) {
+        uint8_t ch = rx_ring[rx_ring_tail];
+        rx_ring_tail = (uint8_t)((rx_ring_tail + 1) & (SLCAN_RX_RING_SIZE - 1));
+        if (ch == SLCAN_CR) {
+            command[linepos] = 0; // stale bytes of a longer previous line must not be parsed
+            linepos = 0;
+            return 1;
+        } else if (ch != SLCAN_LR) {
+            command[linepos] = ch;
+            if (linepos < LINE_MAXLEN - 1) linepos++;
+        }
     }
     return 0;
 }
@@ -186,12 +236,15 @@ static uint8_t transmitStd(uint8_t* line) {
 extern void MX_USART1_UART_Init(void);
 extern uint32_t lin_baund_rate;
 
-l_u8 classicChecksum = 0;
+l_u8 classicChecksum = OPEN_LIN_CHECKSUM_ENHANCED;
+static uint8_t timestamps = 0; /* 'Z1': append ms timestamp to reported frames */
 
 void slCanCheckCommand()
 {
 	uint8_t result = SLCAN_BELL;
 	uint8_t *line = command;
+
+	if (slCanGetLine() == 0) return;
 
     switch (line[0]) {
     	case 0:
@@ -221,6 +274,10 @@ void slCanCheckCommand()
         	open_lin_hw_reset();
         	result = terminator;
         	break;
+        case 'Z': // Z1 / Z0: timestamp on / off
+            timestamps = (line[1] == '1');
+            result = terminator;
+            break;
         case 'F': // Read status flags
       		result = terminator;
             break;
@@ -293,9 +350,11 @@ void slCanCheckCommand()
         	if (line[1] == '3')
 			{
 				if (line[2] == '1')
-					classicChecksum  = 1;
+					classicChecksum  = OPEN_LIN_CHECKSUM_CLASSIC;
+				else if (line[2] == '2')
+					classicChecksum  = OPEN_LIN_CHECKSUM_AUTO;
 				else
-					classicChecksum  = 0;
+					classicChecksum  = OPEN_LIN_CHECKSUM_ENHANCED;
 				 slcanSetOutputChar('Z');
 				result = terminator;
 				break;
@@ -348,7 +407,11 @@ void slCanCheckCommand()
 
    line[0] = 0;
    slcanSetOutputChar(result);
-   slcanOutputFlush();
+   while (slcanQueue(&reply) == 0)
+   {
+	   slcanTxPump(); /* replies are not dropped: wait for room */
+   }
+   reply.len = 0;
 }
 
 
@@ -358,26 +421,28 @@ void slCanCheckCommand()
  * 			step Current step
  * @retval Next character to print out
  */
-uint8_t slcanReciveCanFrame(open_lin_frame_slot_t *pRxMsg)
+uint8_t slcanReciveCanFrame(open_lin_frame_slot_t *pRxMsg, uint32_t start_tick)
 {
 	uint8_t i;
-	open_lin_pid_t pid;
+	sl_line_t l;
 
-    slcanSetOutputChar('t');
-
-    pid = pRxMsg->pid & 0x3F;
-
-    slCanSendNibble(0); // for slcan compatibility
-    slcanSetOutputAsHex(pid);
-	slCanSendNibble(pRxMsg->data_length);
-	if (pRxMsg->data_length > 0)
+	l.len = 0;
+	lineChar(&l, 't');
+	lineNibble(&l, 0); // for slcan compatibility
+	lineHex(&l, pRxMsg->pid & 0x3F);
+	lineNibble(&l, pRxMsg->data_length);
+	for (i = 0; i < pRxMsg->data_length; i ++)
 	{
-		for (i = 0;  i != pRxMsg->data_length; i ++)
-		{
-			slcanSetOutputAsHex(pRxMsg->data_ptr[i]);
-		}
+		lineHex(&l, pRxMsg->data_ptr[i]);
 	}
-	slcanSetOutputChar(terminator);
-	slcanOutputFlush();
-	return 0;
+	if (timestamps)
+	{
+		/* frame start in ms, 0000-EA5F, wraps every 60 s like LAWICEL SLCAN */
+		uint16_t ms = (uint16_t)(start_tick % 60000U);
+		lineHex(&l, (uint8_t)(ms >> 8));
+		lineHex(&l, (uint8_t)ms);
+	}
+	lineChar(&l, terminator);
+	/* called from interrupts: if the PC does not read, the frame is dropped */
+	return slcanQueue(&l);
 }

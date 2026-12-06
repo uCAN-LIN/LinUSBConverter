@@ -71,6 +71,14 @@ def parse_frame(line: str) -> Frame | None:
     return Frame(time.monotonic(), fid, data)
 
 
+def fw_at_least(fw: str, version: int) -> bool:
+    """fw as the converter reports it to 'v', e.g. '030A' for 3.10."""
+    try:
+        return int(fw, 16) >= version
+    except ValueError:
+        return False
+
+
 def frame_line(fid: int, data: bytes) -> str:
     return f"t0{fid:02x}{len(data)}{data.hex()}"
 
@@ -164,7 +172,9 @@ class Converter:
                 link.command("C")
                 fw = link.command("v").lstrip("v")
                 link.command(speed_command(speed))
-                if link.command("t31" if checksum == "classic" else "t30") != "Z":
+                if checksum == "auto" and not fw_at_least(fw, 0x030A):
+                    raise ToolError("checksum 'auto' needs firmware 3.10 or later")
+                if link.command({"enhanced": "t30", "classic": "t31", "auto": "t32"}[checksum]) != "Z":
                     raise ToolError("converter rejected the checksum mode")
                 if link.command({"master": "O", "slave": "L", "monitor": "l"}[mode]) != "":
                     raise ToolError(f"converter rejected {mode} mode")
@@ -286,7 +296,7 @@ class MockSerial:
             self.running, self.receive = False, {}
             return ""
         if c == "v":
-            return "v0303"
+            return "v030A"
         if c == "S":
             self.speed = 9600 if line[1:2] == "2" else 19200
             return ""
@@ -409,8 +419,9 @@ def check_duration(duration_s: float) -> None:
 
 def check_checksum(checksum: str) -> str:
     checksum = checksum.lower()
-    if checksum not in ("enhanced", "classic"):
-        raise ToolError("checksum must be 'enhanced' (LIN 2.x) or 'classic' (LIN 1.x)")
+    if checksum not in ("enhanced", "classic", "auto"):
+        raise ToolError("checksum must be 'enhanced' (LIN 2.x), 'classic' (LIN 1.x) "
+                        "or 'auto' (either, firmware 3.10+)")
     return checksum
 
 
@@ -517,7 +528,8 @@ def monitor_bus(duration_s: float = 5.0, speed: int = 19200, checksum: str = "en
     button during the capture shows which id and bit it drives.
     speed: 19200 (most cars), 10417 or 9600. checksum: 'enhanced' (LIN 2.x)
     or 'classic' (LIN 1.x); frames with the other checksum are dropped by the
-    converter. ids: optional filter, e.g. ["0x0C"]."""
+    converter. 'auto' accepts both (firmware 3.10+), for buses that mix them.
+    ids: optional filter, e.g. ["0x0C"]."""
     check_duration(duration_s)
     frames, _ = conv.session("monitor", speed, check_checksum(checksum),
                              duration_s=duration_s)

@@ -39,6 +39,13 @@ def test_parse_frame_line():
     assert (f.id, f.data) == (0x0C, b"\x01\x28")
 
 
+def test_parse_frame_line_timestamp():
+    f = LUC._parse_frame_line("t00C20128EA5F")
+    assert (f.id, f.data, f.timestamp) == (0x0C, b"(", 59999)
+    assert LUC._parse_frame_line("t00C20128").timestamp is None
+    assert LUC._parse_frame_line("t0070001F").timestamp == 0x1F  # header only
+
+
 def test_parse_frame_line_skips_reply_prefix_and_junk():
     assert LUC._parse_frame_line("zt0160").data == b""          # echo after a 'z' reply
     assert LUC._parse_frame_line("z") is None

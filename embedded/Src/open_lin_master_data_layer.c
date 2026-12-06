@@ -127,7 +127,7 @@ l_bool open_lin_master_dl_rx(l_u8 rx_byte)
 			pending = l_true;
 		} else
 		{
-			if (rx_byte == open_lin_data_layer_checksum(slot->pid,slot->data_length,frame_tmp_buffer))
+			if (open_lin_data_layer_checksum_ok(slot->pid,slot->data_length,frame_tmp_buffer,rx_byte) == l_true)
 			{
 				(void)open_lin_memcpy(slot->data_ptr,frame_tmp_buffer,slot->data_length);
 				open_lin_master_dl_rx_callback(slot);

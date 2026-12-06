@@ -23,10 +23,12 @@ The LIN protocol implementation is based on [openLIN](https://github.com/open-LI
 
 - LIN 2.2A support (also works with LIN 2.1 and 2.0 nodes, and with LIN 1.3 nodes using classic checksum)
 - **Monitor mode** - full frame reception plus single-frame transmission
+- Optional millisecond **timestamps** on received frames (`Z1`)
+- Classic, enhanced or **automatic checksum** (`r32` accepts both, for mixed or unknown buses)
 - **Master mode** - up to 16 scheduled frame slots
 - **Slave mode** - up to 16 scheduled frame slots for slave simulation
 - 9600 / 19200 baud rate selection
-- **Optical isolation** between LIN and the USB / PC side
+- **Galvanic isolation** (digital isolator) between LIN and the USB / PC side
 - 1 kΩ LIN master termination, connected with solder jumper J3 or a jumper on header J5 (close it when the converter is the bus master)
 - External 4.5 - 28 V powers the LIN transceiver
 - Device size 31 × 18 mm (without USB connector)
@@ -58,10 +60,12 @@ The LIN protocol implementation is based on [openLIN](https://github.com/open-LI
 ### Linux SocketCAN bridge
 
 ```bash
-sudo slcand -o -s8 -t hw -S 921600 /dev/ttyACM0 slcan0
+sudo slcand -l -s8 /dev/ttyACM0 slcan0
 sudo ip link set slcan0 up
-candump slcan0
+candump -td slcan0
 ```
+
+Use `-l`, not `-o`: `-o` sends `O`, which is master mode and stays silent until a schedule is started. `-l` sends `L`, and from firmware 3.10 a converter in `L` mode without slave rows reports all bus traffic like the monitor ([issue #11](https://github.com/uCAN-LIN/LinUSBConverter/issues/11)). With older firmware send `C`, `S1` and `l` to the port yourself and start `slcand` without `-o`/`-l`/`-s`.
 
 ### Python (pyserial) sniff snippet
 
@@ -117,7 +121,7 @@ All commands are ASCII terminated with CR (`0x0D`). Errors return `0x07` (BEL).
 | Command | Description |
 |---|---|
 | `O` | Open in master mode |
-| `L` | Open in slave mode |
+| `L` | Open in slave mode. Until the first slave row is added it reports all bus traffic like `l` (firmware 3.10+, for `slcand -l`). |
 | `l` | Open in monitor mode |
 | `C` | Close LIN port |
 | `Sx` | Baud: `S2` = 9600, others = 19200 |
@@ -126,10 +130,11 @@ All commands are ASCII terminated with CR (`0x0D`). Errors return `0x07` (BEL).
 | `r0iil` | Header only request (slave answers) |
 | `r1ff0` | Master mode: start sending frames from schedule table |
 | `r2ff0` | Clear schedule table |
-| `r31` / `r30` | Checksum for all frames: `r31` classic (LIN 1.x), `r30` enhanced (LIN 2.x, default). Diagnostic frames 0x3C/0x3D always use classic. Replies `Z`. Kept until power off; `t31`/`t30` work too. |
+| `r31` / `r30` / `r32` | Checksum for all frames: `r31` classic (LIN 1.x), `r30` enhanced (LIN 2.x, default), `r32` auto: received frames may use either, sent frames use enhanced (firmware 3.10+). Diagnostic frames 0x3C/0x3D always use classic. Replies `Z`. Kept until power off; `t3x` works too. |
+| `Z1` / `Z0` | Timestamps on / off (firmware 3.10+). With `Z1` every reported frame ends with 4 hex digits: the frame start (its break) in ms, `0000`-`EA5F`, wrapping every 60 s like LAWICEL SLCAN. E.g. `t0123112233` + `07D0`. Kept until power off. |
 | `t04bbbb` | Custom LIN baud rate, `bbbb` = 4 hex digits (e.g. `t0428B1` = 10417 baud). Send before adding frames. Replies `Z`. |
 | `T0iipptt0ldd...` / `R0iipptt0l` | Frame with explicit delay `pp` and response wait time `tt` (ms, hex), e.g. `T00A643001A5`. `pp` is the time from the start of the previous slot's header to this slot's header (firmware 3.4 and later; older firmware started it when the previous frame ended). |
-| | Commands are executed one at a time: wait for the reply (CR, `z`/`Z` or BEL) before sending the next one. |
+| | Commands are executed one at a time. From firmware 3.10 up to 64 bytes of commands sent together are queued (e.g. `C\rS1\r` in one write); older firmware ran only the last one, so wait for each reply (CR, `z`/`Z` or BEL) before sending the next command. |
 
 Full command reference and examples: https://ucandevices.github.io/ulc.html
 
@@ -148,7 +153,7 @@ Full command reference and examples: https://ucandevices.github.io/ulc.html
 
 ## Build
 
-Source is pure C. Import the Eclipse project in `embedded/TrueSTUDIO/LUCEmbedded` into **STM32CubeIDE** (tested with 1.19) and build the `Debug` configuration; the image is `Debug/LUCEmbedded.bin`. The openLIN stack is vendored in `embedded/Src` (`open_lin_*.c/h`, `implementation/ST32`). The USB CDC layer was generated with STM32CubeMX from `embedded/LUCEmbedded.ioc`.
+Source is pure C. Release images are built with `make` in `embedded/` (arm-none-eabi-gcc, as in CI). The build uses `-flto`: without it firmware 3.10 does not fit the 16 KB flash of the STM32F042G4. Import the Eclipse project in `embedded/TrueSTUDIO/LUCEmbedded` into **STM32CubeIDE** (tested with 1.19) and build the `Debug` configuration; the image is `Debug/LUCEmbedded.bin`. The openLIN stack is vendored in `embedded/Src` (`open_lin_*.c/h`, `implementation/ST32`). The USB CDC layer was generated with STM32CubeMX from `embedded/LUCEmbedded.ioc`.
 
 ## Bootloader
 
@@ -158,7 +163,7 @@ With STM32CubeProgrammer installed, the flashing can be scripted:
 
 ```bash
 python -c "import serial; serial.Serial('COM3').write(b'boot\r')"
-STM32_Programmer_CLI -c port=usb1 -w LUC_0309.bin 0x08000000 -v -g 0x08000000
+STM32_Programmer_CLI -c port=usb1 -w LUC_0310.bin 0x08000000 -v -g 0x08000000
 ```
 
 ---
@@ -185,6 +190,14 @@ LUC_MASTER_PORT=COM56 LUC_SLAVE_PORT=COM3 PYTHONPATH=. pytest tests -v
 ```
 
 On Windows PowerShell set the variables with `$env:LUC_MASTER_PORT="COM3"` etc.
+
+### How firmware 3.10 was tested
+
+- Two converters on one LIN bus, both flashed with `LUC_0310.bin` (built with `make`, now with `-flto`: 14 168 bytes, 3.9 was 16 324 of the 16 KB).
+- Full suite in both directions (roles swapped): **79/79 passed** each time.
+- New tests: `test_monitor_timestamps_follow_schedule` (100 ms slot gives 95-105 ms timestamp steps), `test_monitor_auto_checksum_sees_both_types`, `test_slave_without_rows_listens_like_monitor` (issue #11, both speeds), `test_slcand_style_open_of_a_running_converter`, `test_commands_during_busy_bus_keep_lines_intact`, `test_port_closed_while_monitor_busy_then_reopened`, plus single-dongle checks for `Z1`/`Z0`/`r32` and several commands in one USB write. With 3.9 code on the receiving converter the first four fail.
+- Output fix: frame reports (interrupts) and command replies (main loop) shared one buffer, and an interrupt waited for USB, whose interrupt has the same priority. Reproduced on the old code: monitor busy, port closed without `C`, reopened: the converter no longer answered USB ("device not functioning") until replugged. With 3.10 it answers at once.
+- The command parser, monitor, slave and output queue were also compiled with gcc on the PC and fed bus bytes: timestamps (including back-to-back frames and the 60 s wrap), all checksum modes, `L` without and with rows, queued commands, lines never mixed or cut when the output queue is full.
 
 ### How firmware 3.9 was tested
 

@@ -27,12 +27,16 @@ uint32_t open_lin_hw_baud_rate(void)
 	return lin_baund_rate;
 }
 
+/* HAL tick (ms) of the last break seen or sent: the start of the current frame */
+volatile uint32_t lin_break_tick;
+
 l_bool open_lin_hw_check_for_break(void)
 {
 	l_bool result = __HAL_UART_GET_FLAG(&huart1,UART_FLAG_LBDF);
 	if (result == true)
 	{
 		__HAL_UART_CLEAR_FLAG(&huart1,UART_CLEAR_LBDF);
+		lin_break_tick = HAL_GetTick();
 	}
 
 	return result;
@@ -44,7 +48,7 @@ void open_lin_frame_set_auto_baud(void)
 }
 extern uint8_t Uart2RxFifo;
 void open_lin_hw_reset(void) {
-	open_lin_hw_check_for_break();
+	__HAL_UART_CLEAR_FLAG(&huart1,UART_CLEAR_LBDF);
 	HAL_LIN_Init(&huart1, UART_LINBREAKDETECTLENGTH_11B);
 	HAL_UART_Receive_IT(&huart1, &Uart2RxFifo, 1);
     NVIC_EnableIRQ(USART1_IRQn);
@@ -71,6 +75,7 @@ l_bool open_lin_hw_tx_byte(l_u8 byte){
 }
 
 l_bool open_lin_hw_tx_break(void){
+	lin_break_tick = HAL_GetTick();
 
 	if (HAL_LIN_SendBreak(&huart1) == HAL_OK)
 		return true;
@@ -95,5 +100,5 @@ l_bool open_lin_hw_tx_data(l_u8* data, l_u8 len)
 
 void open_lin_master_dl_rx_callback(open_lin_frame_slot_t* slot)
 {
-	slcanReciveCanFrame(slot);
+	slcanReciveCanFrame(slot, lin_break_tick);
 }
