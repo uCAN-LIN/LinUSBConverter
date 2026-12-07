@@ -69,7 +69,7 @@ class TreeToJson(Transformer):
     def ldf_node_master(self,s):
         return s[0][0:]
     def ldf_node_slaves(self,s):
-        return s[0][0:]
+        return list(s)    # all slave names, e.g. ["SeatModule", "DoorModule"]
 
     def ldf_nodes(self,s):
         return {'nodes':s}
@@ -179,7 +179,7 @@ ldf_frames : "Frames" "{" [ldf_frame (ldf_frame)*] "}"
 ?ldf_signal_representation_node: [(ANY_COLON_TERMINATED_LINE | ANY_SEMICOLON_TERMINATED_LINE)*]
 
 ?ldf_node_master: "Master:" ldf_node_name "," /.*;/  
-?ldf_node_slaves: "Slaves:" ldf_node_name? ";" 
+ldf_node_slaves: "Slaves:" (ldf_node_name ("," ldf_node_name)*)? ";" 
 
 ldf_node : ldf_signal_name  ":" ldf_node_name ";" 
 ldf_signal :  ldf_signal_name ":" ldf_signal_size "," ldf_signal_default_value "," ldf_node_name "," ldf_node_name ";" 

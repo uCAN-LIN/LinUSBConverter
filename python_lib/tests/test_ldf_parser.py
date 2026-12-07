@@ -58,3 +58,17 @@ def test_single_frame_single_signal_ldf(tmp_path):
     f = parseLDF(str(p)).get_message_by_name("SpeedFrame")
     assert f.encode({"vehicle_speed": 0x1234}) == b"\x34\x12"
     assert f.decode(b"\x78\x56") == (0x5678,)
+
+
+def test_several_slaves(sample_ldf_path, tmp_path):
+    """Issue #5: 'Slaves:' lists every slave node, comma separated."""
+    import re
+    text = open(sample_ldf_path).read()
+    for line, expected in (("Slaves: SeatModule, DoorModule, Mirror_L;",
+                            ["SeatModule", "DoorModule", "Mirror_L"]),
+                           ("Slaves: ;", [])):
+        p = tmp_path / "multi.ldf"
+        p.write_text(re.sub(r"Slaves:[^;]*;", line, text))
+        ldf = parseLDF(str(p))
+        assert ldf.nodes[1] == expected
+        assert ldf.get_message_by_id(52).name == "FRAME_A"
