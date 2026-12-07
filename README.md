@@ -80,7 +80,16 @@ while True:
         print(line.decode(errors='replace').strip())
 ```
 
-A higher-level Python library is provided in [`python_lib/`](python_lib/) (package `ucanlintools`).
+A higher-level Python library is provided in [`python_lib/`](python_lib/) (import `ucanlintools`),
+published on PyPI as [`ucan-lin`](https://pypi.org/project/ucan-lin/):
+
+```bash
+pip install ucan-lin
+```
+
+Versions up to 0.0.9 were published as `ucanlintools`. For a GUI, the Python
+[uCCBViewer](https://github.com/UsbCANConverter-UCCbasic/uCCBViewer/releases) 2.8 or later
+shows frame times from the converter's timestamps (`Z1`).
 
 ### AI agents (MCP server)
 
