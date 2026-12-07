@@ -6,7 +6,7 @@ import setuptools
 with open("README.md", "r") as fh:
     long_description = fh.read()
 setuptools.setup(
-     name='ucanlintools',  
+     name='ucan-lin',          # import name stays 'ucanlintools'
      version='0.1.0',
      author="ucan",
      author_email="ucandevices@mail.com",

@@ -15,10 +15,13 @@ since firmware 3.5, STMicroelectronics VID `0483` / PID `5740` before.
 ## Installation
 
 ```bash
-pip install ucanlintools          # from PyPI
+pip install ucan-lin              # from PyPI; import ucanlintools
 # or, from a checkout of this repo:
 pip install pyserial lark
 ```
+
+Versions up to 0.0.9 were published as `ucanlintools`; from 0.1.0 the PyPI
+name is `ucan-lin`. The import name is still `ucanlintools`.
 
 Dependencies: `pyserial` (serial I/O) and `lark` (LDF grammar). `lark` is
 only needed if you use the LDF / signal features; `LUC` itself needs only
