@@ -7,6 +7,15 @@ on:
   workflow_dispatch:
 
 jobs:
+  lin-stack-tests:
+    name: LIN stack unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Src/open_lin_* with the firmware configuration, on a PC (no hardware)
+      - name: Build and run
+        run: make -C embedded/tests
+
   firmware:
     name: Firmware build
     runs-on: ubuntu-24.04
