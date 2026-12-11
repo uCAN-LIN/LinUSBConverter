@@ -19,13 +19,25 @@ open_lin_pid_t open_lin_data_layer_parity(open_lin_pid_t pid) {
     return result;
 }
 
+static l_u8 open_lin_checksum_mode = OPEN_LIN_CHECKSUM_ENHANCED;
+
+void open_lin_data_layer_set_checksum_mode(l_u8 mode)
+{
+	open_lin_checksum_mode = mode;
+}
+
+l_u8 open_lin_data_layer_get_checksum_mode(void)
+{
+	return open_lin_checksum_mode;
+}
+
 static open_lin_checksum_t open_lin_data_layer_sum(open_lin_pid_t pid, l_u8 lenght, const l_u8* data_ptr, l_bool classic)
 {
 	l_u8 i = 0;
 	l_u16 result;
 
 	/* diagnostic frames always have classic checksum */
-	if ((classic != l_false) || (pid == OPEN_LIN_DIAG_REQUEST) || (pid == OPEN_LIN_DIAG_RESPONSE))
+	if (classic || (pid == OPEN_LIN_DIAG_REQUEST) || (pid == OPEN_LIN_DIAG_RESPONSE))
 	{
 		result = 0;
 	} else {
@@ -35,9 +47,9 @@ static open_lin_checksum_t open_lin_data_layer_sum(open_lin_pid_t pid, l_u8 leng
 	for (i = 0; i < lenght; i++)
 	{
 		result += data_ptr[i];
-		if (result > 0xFF)
+		if (result > 0xFFu)
 		{
-			result -= 0xFF;
+			result -= 0xFFu;
 		} else
 		{
 			/* do nothing */
@@ -49,15 +61,16 @@ static open_lin_checksum_t open_lin_data_layer_sum(open_lin_pid_t pid, l_u8 leng
 /* Checksum to send: classic in classic mode, enhanced in enhanced and auto mode. */
 open_lin_checksum_t open_lin_data_layer_checksum(open_lin_pid_t pid, l_u8 lenght, const l_u8* data_ptr)
 {
-	return open_lin_data_layer_sum(pid, lenght, data_ptr, (l_bool)(classicChecksum == OPEN_LIN_CHECKSUM_CLASSIC));
+	return open_lin_data_layer_sum(pid, lenght, data_ptr, (l_bool)(open_lin_checksum_mode == OPEN_LIN_CHECKSUM_CLASSIC));
 }
 
 /* Check a received checksum. In auto mode both classic and enhanced are accepted. */
 l_bool open_lin_data_layer_checksum_ok(open_lin_pid_t pid, l_u8 lenght, const l_u8* data_ptr, open_lin_checksum_t rx)
 {
-	if (rx == open_lin_data_layer_checksum(pid, lenght, data_ptr))
+	l_bool ok = (l_bool)(rx == open_lin_data_layer_checksum(pid, lenght, data_ptr));
+	if ((!ok) && (open_lin_checksum_mode == OPEN_LIN_CHECKSUM_AUTO))
 	{
-		return l_true;
+		ok = (l_bool)(rx == open_lin_data_layer_sum(pid, lenght, data_ptr, l_true));
 	}
-	return (l_bool)((classicChecksum == OPEN_LIN_CHECKSUM_AUTO) && (rx == open_lin_data_layer_sum(pid, lenght, data_ptr, l_true)));
+	return ok;
 }

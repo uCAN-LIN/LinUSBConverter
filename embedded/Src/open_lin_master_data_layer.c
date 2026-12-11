@@ -90,7 +90,7 @@ static void data_layer_next_item(void)
 }
 
 
-l_bool open_lin_master_data_tx_header(open_lin_frame_slot_t  *slot)
+l_bool open_lin_master_data_tx_header(const open_lin_frame_slot_t *slot)
 {
 	l_bool result = l_true;
 	result = (open_lin_hw_tx_break()) && result;
@@ -99,7 +99,7 @@ l_bool open_lin_master_data_tx_header(open_lin_frame_slot_t  *slot)
 	return result;
 }
 
-l_bool open_lin_master_data_tx_data(open_lin_frame_slot_t *slot)
+l_bool open_lin_master_data_tx_data(const open_lin_frame_slot_t *slot)
 {
 	l_u8 i = 0;
 	l_bool result = l_true;

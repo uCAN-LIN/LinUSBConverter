@@ -27,8 +27,8 @@ void open_lin_master_dl_handler(l_u8 ms_passed);
 void open_lin_master_dl_rx_callback(open_lin_frame_slot_t* slot);
 
 /* this functions by default are handled by open_lin_mastr_dl_handler */
-l_bool open_lin_master_data_tx_header(open_lin_frame_slot_t  *slot);
-l_bool open_lin_master_data_tx_data(open_lin_frame_slot_t *slot);
+l_bool open_lin_master_data_tx_header(const open_lin_frame_slot_t *slot);
+l_bool open_lin_master_data_tx_data(const open_lin_frame_slot_t *slot);
 
 
 #endif /* OPEN_LIN_OPEN_LIN_MASTER_DATA_LAYER_H_ */

@@ -22,11 +22,6 @@ typedef struct {
 /* static function definitions */
 static void open_lin_assign_nad_handler(open_lin_frame_slot_t* slot);
 
-/* static service handlers */
-t_open_lin_sid_handler_item open_lin_sid_handlers[] = {
-		{OPEN_LIN_SID_ASSIGN_NAD,open_lin_assign_nad_handler}
-};
-
 /* assign NAD service implementation */
 static void open_lin_assign_nad_handler(open_lin_frame_slot_t* slot)
 {
@@ -52,11 +47,15 @@ static void open_lin_assign_nad_handler(open_lin_frame_slot_t* slot)
 
 static void open_lin_transport_layer_request_handling(open_lin_frame_slot_t* slot)
 {
-	t_open_lin_sf_request* t_request = (t_open_lin_sf_request*)(slot->data_ptr);
+	/* service handlers */
+	static const t_open_lin_sid_handler_item open_lin_sid_handlers[] = {
+			{OPEN_LIN_SID_ASSIGN_NAD,open_lin_assign_nad_handler}
+	};
+	const t_open_lin_sf_request* t_request = (const t_open_lin_sf_request*)(slot->data_ptr);
 	switch (t_request->pci.PCI_type)
 	{
 		case (OPEN_LIN_PCI_SF):
-			if ((t_request->nad == open_lin_NAD) || (t_request->nad == OPEN_LIN_NAD_BROADCAST))
+			if ((t_request->nad == open_lin_NAD) || (t_request->nad == (open_lin_NAD_t)OPEN_LIN_NAD_BROADCAST))
 			{
 				uint8_t i = 0;
 				for (i = 0; i < (sizeof(open_lin_sid_handlers)/sizeof(open_lin_sid_handlers[0])); i++)
