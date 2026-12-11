@@ -117,9 +117,19 @@ TEST_CASE("reset test", "[open_lin_slave]" ) {
 l_bool tx_invalid = false;
 l_bool tx_done = true;
 
+extern "C"{
+/* every byte the slave transmits, for tests that feed it to the master (open_lin_bus_tests.cpp) */
+l_u8 slave_tx_log[64];
+l_u8 slave_tx_count = 0;
+}
+
 extern l_u8 dataBuffer2[8];
 
 l_bool open_lin_hw_tx_data(l_u8* data, l_u8 len){
+	for (l_u8 i = 0; (i < len) && (slave_tx_count < sizeof(slave_tx_log)); i++)
+	{
+		slave_tx_log[slave_tx_count++] = data[i];
+	}
 	if (sizeof(dataBuffer2) == len)
 	{
 		if (memcmp(data,dataBuffer2,len) != 0)

@@ -83,13 +83,12 @@ void open_lin_slave_rx_header(l_u8 rx_byte)
 				if (rx_byte != OPEN_LIN_SYNCH_BYTE)
 				{
 					open_lin_error_handler(OPEN_LIN_SLAVE_ERROR_INVALID_SYNCH);
-					open_lin_slave_reset();
-					break; /* wait for the next break, do not take this byte as a PID */
+					open_lin_slave_reset(); /* wait for the next break, do not take this byte as a PID */
 				} else
 				{
 					open_lin_slave_state = OPEN_LIN_SLAVE_PID_RX;
-                    break;
-				}				
+				}
+				break;
 			}
 
 			case (OPEN_LIN_SLAVE_PID_RX):
@@ -101,9 +100,7 @@ void open_lin_slave_rx_header(l_u8 rx_byte)
 				{
 					open_lin_error_handler(OPEN_LIN_SLAVE_ERROR_PID_PARITY);
 					open_lin_slave_reset();
-					/* Do not answer: the ID of the previous frame is still stored,
-					 * so looking up a slot here would respond to the wrong header. */
-					break;
+					break; /* do not look up the frame ID of the previous frame */
 				}
 
 				if (open_lin_slave_set_lin_frame(&open_lin_data_layer_frame) == true)
@@ -143,7 +140,7 @@ void open_lin_slave_rx_header(l_u8 rx_byte)
 							open_lin_data_layer_frame.lenght, open_lin_slave_data_buff, rx_byte) == l_true)
 					{
 						/* valid checksum, copy frame from internal buffer*/
-						open_lin_memcpy(open_lin_data_layer_frame.data_ptr,open_lin_slave_data_buff,open_lin_data_layer_frame.lenght);
+						(void)open_lin_memcpy(open_lin_data_layer_frame.data_ptr,open_lin_slave_data_buff,open_lin_data_layer_frame.lenght);
 						open_lin_net_rx_handler(open_lin_data_layer_frame.pid);
 					} else
 					{

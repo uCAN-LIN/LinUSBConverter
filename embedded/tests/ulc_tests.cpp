@@ -16,7 +16,6 @@ extern "C"{
 #include "open_lin_master_data_layer.h"
 #include "open_lin_network_layer.h"
 
-extern l_u8 classicChecksum;
 extern uint32_t sim_baud_rate;
 extern l_bool sim_break;
 extern t_open_lin_error get_and_clear_sim_error();
@@ -41,7 +40,7 @@ TEST_CASE("uLC: checksum mode enhanced", "[ulc][checksum]")
 {
 	const l_u8 d[3] = {0x10, 0x20, 0x30};
 	const l_u8 enh = open_lin_data_layer_checksum(0x12, 3, d);
-	classicChecksum = OPEN_LIN_CHECKSUM_ENHANCED;
+	open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_ENHANCED);
 	CHECK(enh != (l_u8)classic_sum(d, 3));
 	CHECK(open_lin_data_layer_checksum_ok(0x12, 3, d, enh) == l_true);
 	CHECK(open_lin_data_layer_checksum_ok(0x12, 3, d, (l_u8)classic_sum(d, 3)) == l_false);
@@ -50,33 +49,33 @@ TEST_CASE("uLC: checksum mode enhanced", "[ulc][checksum]")
 TEST_CASE("uLC: checksum mode classic", "[ulc][checksum]")
 {
 	const l_u8 d[3] = {0x10, 0x20, 0x30};
-	classicChecksum = OPEN_LIN_CHECKSUM_CLASSIC;
+	open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_CLASSIC);
 	CHECK((unsigned)open_lin_data_layer_checksum(0x12, 3, d) == classic_sum(d, 3));
 	CHECK(open_lin_data_layer_checksum_ok(0x12, 3, d, (l_u8)classic_sum(d, 3)) == l_true);
-	classicChecksum = OPEN_LIN_CHECKSUM_ENHANCED;
+	open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_ENHANCED);
 	const l_u8 enh = open_lin_data_layer_checksum(0x12, 3, d);
-	classicChecksum = OPEN_LIN_CHECKSUM_CLASSIC;
+	open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_CLASSIC);
 	CHECK(open_lin_data_layer_checksum_ok(0x12, 3, d, enh) == l_false);
-	classicChecksum = OPEN_LIN_CHECKSUM_ENHANCED;
+	open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_ENHANCED);
 }
 
 TEST_CASE("uLC: checksum mode auto accepts both, sends enhanced", "[ulc][checksum]")
 {
 	const l_u8 d[3] = {0x10, 0x20, 0x30};
-	classicChecksum = OPEN_LIN_CHECKSUM_ENHANCED;
+	open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_ENHANCED);
 	const l_u8 enh = open_lin_data_layer_checksum(0x12, 3, d);
-	classicChecksum = OPEN_LIN_CHECKSUM_AUTO;
+	open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_AUTO);
 	CHECK(open_lin_data_layer_checksum(0x12, 3, d) == enh);
 	CHECK(open_lin_data_layer_checksum_ok(0x12, 3, d, enh) == l_true);
 	CHECK(open_lin_data_layer_checksum_ok(0x12, 3, d, (l_u8)classic_sum(d, 3)) == l_true);
 	CHECK(open_lin_data_layer_checksum_ok(0x12, 3, d, (l_u8)(enh ^ 0x01u)) == l_false);
-	classicChecksum = OPEN_LIN_CHECKSUM_ENHANCED;
+	open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_ENHANCED);
 }
 
 TEST_CASE("uLC: diagnostic frames always use classic checksum", "[ulc][checksum]")
 {
 	const l_u8 d[8] = {0x7F, 0x06, 0xB0, 0x12, 0x34, 0x56, 0x78, 0x34};
-	classicChecksum = OPEN_LIN_CHECKSUM_ENHANCED;
+	open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_ENHANCED);
 	CHECK((unsigned)open_lin_data_layer_checksum(OPEN_LIN_DIAG_REQUEST, 8, d) == classic_sum(d, 8));
 	CHECK((unsigned)open_lin_data_layer_checksum(OPEN_LIN_DIAG_RESPONSE, 8, d) == classic_sum(d, 8));
 }

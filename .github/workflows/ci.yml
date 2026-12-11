@@ -15,6 +15,9 @@ jobs:
       # Src/open_lin_* with the firmware configuration, on a PC (no hardware)
       - name: Build and run
         run: make -C embedded/tests
+      # AddressSanitizer + UndefinedBehaviorSanitizer, any finding fails the job
+      - name: Build and run with sanitizers
+        run: make -C embedded/tests SANITIZE=1
 
   firmware:
     name: Firmware build

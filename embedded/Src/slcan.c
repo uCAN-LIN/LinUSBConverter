@@ -236,7 +236,6 @@ static uint8_t transmitStd(uint8_t* line) {
 extern void MX_USART1_UART_Init(void);
 extern uint32_t lin_baund_rate;
 
-l_u8 classicChecksum = OPEN_LIN_CHECKSUM_ENHANCED;
 static uint8_t timestamps = 0; /* 'Z1': append ms timestamp to reported frames */
 
 void slCanCheckCommand()
@@ -350,11 +349,11 @@ void slCanCheckCommand()
         	if (line[1] == '3')
 			{
 				if (line[2] == '1')
-					classicChecksum  = OPEN_LIN_CHECKSUM_CLASSIC;
+					open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_CLASSIC);
 				else if (line[2] == '2')
-					classicChecksum  = OPEN_LIN_CHECKSUM_AUTO;
+					open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_AUTO);
 				else
-					classicChecksum  = OPEN_LIN_CHECKSUM_ENHANCED;
+					open_lin_data_layer_set_checksum_mode(OPEN_LIN_CHECKSUM_ENHANCED);
 				 slcanSetOutputChar('Z');
 				result = terminator;
 				break;
