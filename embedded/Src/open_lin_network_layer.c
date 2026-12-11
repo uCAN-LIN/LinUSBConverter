@@ -8,15 +8,29 @@
 #include "open_lin_network_layer.h"
 #include "open_lin_hw.h"
 
-static open_lin_frame_slot_t *slot_array;
-static l_u8 slot_array_len;
+/* The slots can sit inside bigger table items (e.g. t_master_frame_table_item),
+ * so the table is walked with a stride instead of as an open_lin_frame_slot_t array. */
+static l_u8 *slot_table = (l_u8 *)0;     /* first slot in the table */
+static size_t slot_stride = sizeof(open_lin_frame_slot_t); /* bytes between two slots */
+static l_u8 slot_array_len = 0u;
 
+void open_lin_net_init_table(void *a_table, l_u8 a_table_len, size_t a_item_size, size_t a_slot_offset)
+{
+	slot_table = (l_u8 *)a_table + a_slot_offset;
+	slot_stride = a_item_size;
+	slot_array_len = a_table_len;
+	open_lin_set_rx_enabled(true);
+}
 
 void open_lin_net_init(open_lin_frame_slot_t *a_slot_array, l_u8 a_slot_array_len)
 {
-	slot_array = a_slot_array;
-	slot_array_len = a_slot_array_len;
-	open_lin_set_rx_enabled(true);
+	open_lin_net_init_table(a_slot_array, a_slot_array_len, sizeof(open_lin_frame_slot_t), 0u);
+}
+
+static open_lin_frame_slot_t* open_lin_net_slot_at(l_u8 index)
+{
+	/* always points at a real slot inside the caller's table, so it is correctly aligned */
+	return (open_lin_frame_slot_t *)(void *)(slot_table + ((size_t)index * slot_stride));
 }
 
 #ifdef OPEN_LIN_DYNAMIC_IDS
@@ -51,8 +65,10 @@ open_lin_frame_slot_t* open_lin_net_get_slot(open_lin_pid_t pid)
 #endif
 	for(i = 0; i < (slot_array_len); i++)
 	{
-		if (slot_array[i].pid == pid){
-			result = &slot_array[i];
+		open_lin_frame_slot_t *slot = open_lin_net_slot_at(i);
+		/* compare without parity bits, so tables may hold either the ID or the protected ID */
+		if ((slot->pid & OPEN_LIN_ID_MASK) == (pid & OPEN_LIN_ID_MASK)){
+			result = slot;
 			break;
 		} else
 		{

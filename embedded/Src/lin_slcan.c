@@ -13,17 +13,6 @@ uint8_t lin_master_data[MAX_SLAVES_COUNT * 8];
 t_master_frame_table_item master_frame_table[MAX_SLAVES_COUNT];
 uint8_t master_frame_table_size = 0;
 extern uint32_t lin_baund_rate;
-/* slave network layer expects plain slot array, master table rows have offset/timeout in front */
-static open_lin_frame_slot_t slave_frame_table[MAX_SLAVES_COUNT];
-
-static void slcan_sync_slave_table(void){
-	uint8_t i;
-	for (i = 0; i < master_frame_table_size; i++)
-	{
-		slave_frame_table[i] = master_frame_table[i].slot;
-	}
-}
-
 t_master_frame_table_item* slcan_get_master_table_row(open_lin_pid_t id, int8_t* out_index){
 	uint8_t i = -1;
 	for (i = 0; i < master_frame_table_size; i++)
@@ -70,8 +59,8 @@ uint8_t addLinMasterRow(uint8_t* line) {
     if (line[1] == '1'){
     	if (lin_type == LIN_SLAVE)
     	{
-    		slcan_sync_slave_table();
-    		open_lin_net_init(slave_frame_table,master_frame_table_size);
+    		/* the slave looks frames up directly in the schedule table rows */
+    		OPEN_LIN_NET_INIT_MASTER_TABLE(master_frame_table,master_frame_table_size);
     	} else {
 			open_lin_master_dl_init(master_frame_table,master_frame_table_size);
     		 //wakeUpLin();
@@ -129,9 +118,6 @@ uint8_t addLinMasterRow(uint8_t* line) {
 
     if ((out_index == master_frame_table_size) && (master_frame_table_size < MAX_SLAVES_COUNT))
     	 master_frame_table_size ++;
-
-    if (lin_type == LIN_SLAVE)
-    	slcan_sync_slave_table();
 
     return 1;
 }

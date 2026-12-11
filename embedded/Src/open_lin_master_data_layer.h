@@ -17,6 +17,11 @@ typedef struct {
 } t_master_frame_table_item;
 
 void open_lin_master_dl_init(t_master_frame_table_item *p_master_frame_table, l_u8 p_master_frame_table_size);
+
+/** Let the network layer (slave side) look frames up directly in a master schedule table,
+ *  without copying its slots to a separate open_lin_frame_slot_t array. */
+#define OPEN_LIN_NET_INIT_MASTER_TABLE(p_table, table_size) \
+	open_lin_net_init_table((p_table), (table_size), sizeof(t_master_frame_table_item), offsetof(t_master_frame_table_item, slot))
 l_bool open_lin_master_dl_rx(l_u8 rx_byte);
 void open_lin_master_dl_handler(l_u8 ms_passed);
 void open_lin_master_dl_rx_callback(open_lin_frame_slot_t* slot);
