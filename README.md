@@ -140,7 +140,7 @@ All commands are ASCII terminated with CR (`0x0D`). Errors return `0x07` (BEL).
 | `r1ff0` | Master mode: start sending frames from schedule table |
 | `r2ff0` | Clear schedule table |
 | `r31` / `r30` / `r32` | Checksum for all frames: `r31` classic (LIN 1.x), `r30` enhanced (LIN 2.x, default), `r32` auto: received frames may use either, sent frames use enhanced (firmware 3.10+). Diagnostic frames 0x3C/0x3D always use classic. Replies `Z`. Kept until power off; `t3x` works too. |
-| `Z1` / `Z0` | Timestamps on / off (firmware 3.10+). With `Z1` every reported frame ends with 4 hex digits: the frame start (its break) in ms, `0000`-`EA5F`, wrapping every 60 s like LAWICEL SLCAN. E.g. `t0123112233` + `07D0`. Kept until power off. |
+| `Z1` / `Z0` | Timestamps on / off (firmware 3.10+). With `Z1` every reported frame ends with 4 hex digits: the frame start (its break) in ms, `0000`-`EA5F`, wrapping every 60 s like LAWICEL SLCAN. E.g. `t0123112233` + `07D0`. Kept until power off. Before firmware 3.13 the timestamps of a converter that transmits (master, or a slave answering) ran 10-13 % short; a monitor was right. |
 | `t04bbbb` | Custom LIN baud rate, `bbbb` = 4 hex digits (e.g. `t0428B1` = 10417 baud). Send before adding frames. Replies `Z`. |
 | `T0iipptt0ldd...` / `R0iipptt0l` | Frame with explicit delay `pp` and response wait time `tt` (ms, hex), e.g. `T00A643001A5`. `pp` is the time from the start of the previous slot's header to this slot's header (firmware 3.4 and later; older firmware started it when the previous frame ended). |
 | | Commands are executed one at a time. From firmware 3.10 up to 64 bytes of commands sent together are queued (e.g. `C\rS1\r` in one write); older firmware ran only the last one, so wait for each reply (CR, `z`/`Z` or BEL) before sending the next command. |
@@ -199,6 +199,22 @@ LUC_MASTER_PORT=COM56 LUC_SLAVE_PORT=COM3 PYTHONPATH=. pytest tests -v
 ```
 
 On Windows PowerShell set the variables with `$env:LUC_MASTER_PORT="COM3"` etc.
+
+The soak test runs only when `LUC_SOAK_S` is set to its length in seconds, e.g. `LUC_SOAK_S=600` for 10 minutes. Without it, it is skipped.
+
+### How firmware 3.13 was tested
+
+- Two converters on one LIN bus (5 V LIN supply), both flashed with 3.13 (13 788 bytes), and a Saleae logic analyzer on the LIN line as an independent clock.
+- Timing fix: the master sends a frame inside the SysTick interrupt and a slave sends its response inside the UART interrupt (same priority), so the SysTick interrupts that fell due meanwhile were lost. The HAL ms tick now comes from TIM2, a hardware counter that keeps running, and the master scheduler gets the real elapsed time from it.
+- Logic analyzer, four 20 ms slots (80 ms cycle), each converter as master once:
+
+| | 3.12 | 3.13 |
+|---|---|---|
+| Cycle on the wire | 77.58 ms (slots 19 or 20 ms) | 79.98 / 80.00 ms (±0.02 ms) |
+| `Z1` steps, master | 67.5 ms | 80.00 ms |
+| `Z1` steps, answering slave | 70.1 ms | 79.98 / 80.02 ms |
+
+- Full suite in both directions with a 10 minute soak (`LUC_SOAK_S=600`): **91/91 passed** each time. New tests: baud rate tolerance (slave ±2 % off), response length mismatch, the soak test (no lost or duplicated frames), and `test_schedule_period_matches_config` / `test_timestamps_match_pc_clock`, which fail on 3.12.
 
 ### How firmware 3.10 was tested
 

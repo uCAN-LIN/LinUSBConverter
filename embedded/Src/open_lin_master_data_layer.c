@@ -30,28 +30,9 @@ static t_master_frame_table_item* get_current_item(void);
 
 /* Slot timing: a slot's offset_ms is the time from the start of the previous
  * slot's header to the start of this one, as the delay in an LDF schedule.
- * The scheduler runs from the 1 ms SysTick and the UART transmit blocks inside
- * that interrupt, so ticks that pass while a frame is sent are lost, apart from
- * the one SysTick left pending. The rest is added from the frame's bit count. */
-static void open_lin_master_add_tx_time(l_u16 bits)
-{
-	static uint32_t lost_us = 0;
-	uint32_t baud = open_lin_hw_baud_rate();
-	uint32_t tx_us;
-
-	if (baud == 0u)
-	{
-		return;
-	}
-	tx_us = ((uint32_t)bits * 1000000u) / baud;
-	if (tx_us > 1000u)
-	{
-		lost_us += tx_us - 1000u;
-		time_passed_since_last_frame_ms += (l_u16)(lost_us / 1000u);
-		lost_us %= 1000u;
-	}
-}
-
+ * ms_passed must be the real time since the previous call: on uLC it is read
+ * from a hardware timer, so the time a frame takes to send, while the
+ * transmit blocks inside the SysTick interrupt, is included. */
 static void open_lin_master_goto_idle(l_bool next_item)
 {
 	master_rx_count = 0;
@@ -158,12 +139,10 @@ void open_lin_master_dl_handler(l_u8 ms_passed)
 				{
 					if (master_table_item->slot.frame_type == OPEN_LIN_FRAME_TYPE_TRANSMIT)
 					{
-						/* header (break, sync, PID) and the data + checksum sent below in this call */
-						open_lin_master_add_tx_time((l_u16)(34u + 10u * (master_table_item->slot.data_length + 1u)));
+						/* header (break, sync, PID) sent, data + checksum sent below in this call */
 						lin_master_state = OPEN_LIN_MASTER_TX_DATA;
 					} else
 					{
-						open_lin_master_add_tx_time(34u);
 						lin_master_state = OPEN_LIN_MASTER_DATA_RX;
 						master_rx_count = 0;
 						open_lin_set_rx_enabled(true);

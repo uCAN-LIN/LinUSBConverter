@@ -2,7 +2,7 @@
  * ulc_tests.cpp
  *
  * Tests for what the uLC firmware adds to the open-LIN stack:
- * checksum modes, break handling, slave lookup in the SLCAN schedule table, master transmit time.
+ * checksum modes, break handling, slave lookup in the SLCAN schedule table, master slot timing.
  */
 
 #include <string.h>
@@ -16,7 +16,6 @@ extern "C"{
 #include "open_lin_master_data_layer.h"
 #include "open_lin_network_layer.h"
 
-extern uint32_t sim_baud_rate;
 extern l_bool sim_break;
 extern t_open_lin_error get_and_clear_sim_error();
 extern open_lin_frame_slot_t* last_net_rx_slot;
@@ -172,11 +171,13 @@ TEST_CASE("uLC: unknown ID in the schedule table is not answered", "[ulc][slave]
 	CHECK(tx_done == false);
 }
 
-/* ---------- master transmit time compensation ---------- */
+/* ---------- master slot timing ---------- */
 
 static l_u8 tx8[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 
-static unsigned ticks_between_frames(uint32_t baud)
+/* ms between the two frames' headers; after the first one, lost_ms is passed in one
+ * call, as uLC's SysTick does when the frame was sent inside the interrupt. */
+static unsigned ms_between_frames(l_u8 lost_ms)
 {
 	static t_master_frame_table_item table[2];
 	memset(table, 0, sizeof(table));
@@ -188,25 +189,26 @@ static unsigned ticks_between_frames(uint32_t baud)
 		table[i].slot.data_length = 8;
 		table[i].slot.data_ptr = tx8;
 	}
-	sim_baud_rate = baud;
 	open_lin_master_dl_init(table, 2u);
 	get_last_tx_index();
 
 	unsigned ticks = 0;
 	while (get_last_tx_index() == 0 && ticks < 100) { open_lin_master_dl_handler(1); ticks++; }   /* first frame */
-	unsigned gap = 0;
-	while (get_last_tx_index() == 0 && gap < 100) { open_lin_master_dl_handler(1); gap++; }       /* second frame */
-	sim_baud_rate = 0;
-	return gap;
+	unsigned ms = 0;
+	if (lost_ms > 0u) { open_lin_master_dl_handler(lost_ms); ms += lost_ms; }
+	while (get_last_tx_index() == 0 && ms < 100) { open_lin_master_dl_handler(1); ms++; }        /* second frame */
+	return ms;
 }
 
-TEST_CASE("uLC: master slot timing without transmit time", "[ulc][master]")
+TEST_CASE("uLC: master slot timing, one ms per call", "[ulc][master]")
 {
-	CHECK(ticks_between_frames(0u) == 20u);
+	CHECK(ms_between_frames(0u) == 20u);
 }
 
-TEST_CASE("uLC: master slot timing counts the frame time lost in the tick", "[ulc][master]")
+TEST_CASE("uLC: master slot timing with the frame time passed in one call", "[ulc][master]")
 {
-	/* 8 data bytes: 34 + 90 bits = 6.46 ms at 19200 bit/s; 1 ms of it is the pending tick, 5 ms are added */
-	CHECK(ticks_between_frames(19200u) == 15u);
+	/* 8 data bytes take 6.46 ms at 19200 bit/s; SysTick then reports 6 or 7 ms at once.
+	 * The slot is still 20 ms: 3.12 added an estimate of that time on top (slots 19 ms). */
+	CHECK(ms_between_frames(6u) == 20u);
+	CHECK(ms_between_frames(7u) == 20u);
 }

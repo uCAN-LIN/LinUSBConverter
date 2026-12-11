@@ -25,7 +25,7 @@ BUILD_DIR := build-sanitize
 endif
 
 LIB_SRC   := $(wildcard $(LIB_DIR)/open_lin_*.c)
-SIM_SRC   := open_lin_frame_winOS.c ulc_stubs.c
+SIM_SRC   := open_lin_frame_winOS.c
 TEST_SRC  := $(wildcard *.cpp)
 
 OBJS := $(patsubst $(LIB_DIR)/%.c,$(BUILD_DIR)/%.o,$(LIB_SRC)) \
