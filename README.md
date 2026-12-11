@@ -202,6 +202,8 @@ On Windows PowerShell set the variables with `$env:LUC_MASTER_PORT="COM3"` etc.
 
 The soak test runs only when `LUC_SOAK_S` is set to its length in seconds, e.g. `LUC_SOAK_S=600` for 10 minutes. Without it, it is skipped.
 
+`tests/test_wire_timing.py` measures the LIN timing on the wire with a Saleae logic analyzer on the LIN line: header and frame length, bit rate, break length and slot timing against the LIN 2.2A limits. It runs only with `LUC_SALEAE=1`; it needs Logic 2 and `pip install logic2-automation`. Original Saleae Logic and most clones take 0-5 V only: with a 12 V LIN supply connect the analyzer to the transceiver's RXD pin instead.
+
 ### How firmware 3.13 was tested
 
 - Two converters on one LIN bus (5 V LIN supply), both flashed with 3.13 (13 788 bytes), and a Saleae logic analyzer on the LIN line as an independent clock.
