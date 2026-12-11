@@ -117,7 +117,15 @@ void SysTick_Handler(void)
   HAL_IncTick();
   HAL_SYSTICK_IRQHandler();
   /* USER CODE BEGIN SysTick_IRQn 1 */
-  slCanHandler(1);
+  {
+    /* Real ms since the last call from the TIM2 tick: more than 1 after a
+     * SysTick was lost while a frame was sent inside an interrupt. */
+    static uint32_t last_tick = 0;
+    uint32_t now = HAL_GetTick();
+    uint32_t passed = now - last_tick;
+    last_tick = now;
+    slCanHandler((passed > 255U) ? 255U : (uint8_t)passed);
+  }
 
   if ((slcan_lin_timeout_counter != 0) && (HAL_GetTick() - slcan_lin_timeout_counter > 3))
   {

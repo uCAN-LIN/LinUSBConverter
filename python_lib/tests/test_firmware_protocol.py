@@ -426,9 +426,8 @@ def test_long_run_no_lost_frames(pair):
 
     The schedule repeats every cycle, so every frame of an id must follow the one
     before by the same step: a step near 2x is a lost frame, near 0 a duplicate.
-    Steps are compared with their median, not the configured cycle, so the test
-    still finds lost frames while slot timing and timestamps are off (see the two
-    xfail tests below)."""
+    Steps are compared with their median: the cycle length itself is checked by
+    the two tests below."""
     seconds = float(os.environ.get("LUC_SOAK_S", "0"))
     if seconds <= 0:
         pytest.skip("soak test: set LUC_SOAK_S=<seconds> to run")
@@ -447,11 +446,10 @@ def test_long_run_no_lost_frames(pair):
         assert [l for l in ack(d.cmd("v")) if l.startswith(b"v")], "no version reply"
 
 
-@pytest.mark.xfail(strict=True, reason="3.12: 20 ms slots come out 19 or 20 ms, the 80 ms cycle "
-                                       "77.6 ms (measured with a logic analyzer)")
 def test_schedule_period_matches_config(pair):
     """Measured with the PC clock: frames per second must match the configured slots
-    within 1% (LIN 2.2A allows the master clock 0.5%). Counting frames in 20 s is
+    within 1% (LIN 2.2A allows the master clock 0.5%). Before 3.13 the 20 ms slots
+    came out 19 or 20 ms: a logic analyzer measured a 77.6 ms cycle for 80 ms. Counting frames in 20 s is
     good to about 0.4%: one frame in 250."""
     m, s = pair
     start_soak_schedule(m, s)
@@ -462,12 +460,11 @@ def test_schedule_period_matches_config(pair):
         assert abs(period - SOAK_CYCLE) <= SOAK_CYCLE * 0.01, f"{who} {fid:#x}: {period:.2f} ms per cycle"
 
 
-@pytest.mark.xfail(strict=True, reason="3.12: the ms tick stops while a node transmits inside an "
-                                       "interrupt, so Z1 stamps on master and answering slave run 10-13% short "
-                                       "(logic analyzer: 77.6 ms cycle, stamps 67.5 / 70.1)")
 def test_timestamps_match_pc_clock(pair):
     """'Z1' timestamps on a master and on an answering slave must advance with real
-    time (within 1% of the PC clock). A monitor is not affected."""
+    time (within 1% of the PC clock). Before 3.13 the ms tick stopped while a node
+    sent a frame inside an interrupt: stamps ran 10-13% short (logic analyzer 77.6 ms
+    cycle, master stamps 67.5, slave 70.1). A monitor was not affected."""
     m, s = pair
     start_soak_schedule(m, s)
     mrows, srows, wall = log_for(m, s, 20)

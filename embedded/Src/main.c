@@ -62,7 +62,7 @@ UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
 /* Private variables ---------------------------------------------------------*/
-
+extern __IO uint32_t uwTick;   /* SysTick count, stm32f0xx_hal.c */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -72,7 +72,7 @@ void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN PFP */
 /* Private function prototypes -----------------------------------------------*/
-
+static void tickTimerStart(void);
 /* USER CODE END PFP */
 
 /* USER CODE BEGIN 0 */
@@ -129,6 +129,7 @@ int main(void)
     crs.HSI48CalibrationValue = RCC_CRS_HSI48CALIBRATION_DEFAULT;
     HAL_RCCEx_CRSConfig(&crs);
   }
+  tickTimerStart();
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -249,6 +250,29 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+/* The HAL ms tick comes from TIM2, a 32-bit counter at 1 kHz, instead of the
+ * count of SysTick interrupts. The LIN master sends a frame inside SysTick and
+ * a slave sends its response inside the UART interrupt (same priority), and
+ * SysTick interrupts that fall due meanwhile are lost: frame timestamps and
+ * the master's slot timing ran 3-13% short. The counter keeps running. */
+static volatile uint8_t tick_from_tim2 = 0;
+
+static void tickTimerStart(void)
+{
+  __HAL_RCC_TIM2_CLK_ENABLE();
+  TIM2->PSC = (SystemCoreClock / 1000U) - 1U;   /* APB1 not divided: timer clock = HCLK */
+  TIM2->ARR = 0xFFFFFFFFU;
+  TIM2->EGR = TIM_EGR_UG;                         /* load the prescaler */
+  TIM2->CNT = uwTick;                             /* continue from the SysTick count */
+  TIM2->CR1 = TIM_CR1_CEN;
+  tick_from_tim2 = 1;
+}
+
+uint32_t HAL_GetTick(void)
+{
+  return tick_from_tim2 ? TIM2->CNT : uwTick;
+}
+
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart){
 	extern LinType_t lin_type;
 	extern uint8_t master_frame_table_size;
