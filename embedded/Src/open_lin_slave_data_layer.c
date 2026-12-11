@@ -84,6 +84,7 @@ void open_lin_slave_rx_header(l_u8 rx_byte)
 				{
 					open_lin_error_handler(OPEN_LIN_SLAVE_ERROR_INVALID_SYNCH);
 					open_lin_slave_reset();
+					break; /* wait for the next break, do not take this byte as a PID */
 				} else
 				{
 					open_lin_slave_state = OPEN_LIN_SLAVE_PID_RX;
