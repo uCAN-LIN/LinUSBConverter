@@ -8,6 +8,7 @@ one powered LIN bus: ``master_port`` runs as LIN master, ``slave_port`` as LIN
 slave (or as monitor). Run the suite a second time with the ports swapped to
 test both converters in both roles.
 """
+import os
 import time
 
 import pytest
@@ -314,6 +315,168 @@ def test_custom_baudrate(pair):
     assert set(mf.get(0x11, [])) == {payload(0x11, 8)}
     m.cmd("S1")
     s.cmd("S1")
+
+
+@pytest.mark.parametrize("offset", [-2.0, -1.0, 1.0, 2.0])
+def test_baud_rate_tolerance(pair, offset):
+    """Master at 19200, slave off by ``offset`` percent. LIN 2.2A allows the master
+    clock +-0.5% and a slave without sync-byte resync +-1.5%, so nodes 2% apart
+    must still talk. The converter has no auto baud (OPEN_LIN_AUTO_BAUND is off)."""
+    m, s = pair
+    baud = round(19200 * (1 + offset / 100))
+    try:
+        assert ack(s.cmd(f"t04{baud:04X}")) == [b"Z"]
+        s.cmd("L")
+        replies = [s.cmd("r0018"), s.cmd("t0118" + payload(0x11, 8))]
+        m.cmd("S1")
+        m.cmd("O")
+        replies += [m.cmd("t0018" + payload(1, 8)), m.cmd("r0118")]
+        assert_acked(*replies)
+        s.start()
+        m.start()
+        (mf, mjunk), (sf, sjunk) = run_for(m, s, 1.5)
+        assert not mjunk and not sjunk
+        assert set(sf.get(0x01, [])) == {payload(1, 8)} and len(sf[0x01]) >= 10, f"slave at {baud}"
+        assert set(mf.get(0x11, [])) == {payload(0x11, 8)} and len(mf[0x11]) >= 10, f"slave at {baud}"
+    finally:
+        m.cmd("S1")
+        s.cmd("S1")
+
+
+@pytest.mark.parametrize("speed", SPEEDS)
+def test_response_length_mismatch_rejected(pair, speed):
+    """Node configured with a different frame length than the bus carries (a common
+    misconfiguration). The receiver must report nothing for that frame, and the
+    frames after it in the schedule must keep working.
+
+    0x11: master expects 8, slave answers 4 (response too short, receiver times out)
+    0x12: master expects 4, slave answers 8 (5th byte taken as checksum, mismatch)
+    0x05: master publishes 8, slave expects 4
+    0x06: master publishes 2, slave expects 4
+    0x03 / 0x13: correct frames, one each way, between the bad ones."""
+    m, s = pair
+    master_rows = ["r0118", "t0031A5", "r0124", "t0058" + payload(5, 8), "r0132",
+                   "t00620102"]
+    slave_rows = ["t0114" + payload(0x11, 4), "r0031", "t0128" + payload(0x12, 8),
+                  "r0054", "t0132BEEF", "r0064"]
+    start_bus(m, s, speed, master_rows, slave_rows)
+    (mf, mjunk), (sf, sjunk) = run_for(m, s, 2.5)
+    assert not mjunk and not sjunk, (mjunk[:5], sjunk[:5])
+    assert set(sf.get(0x03, [])) == {"A5"} and len(sf[0x03]) >= 10
+    assert set(mf.get(0x13, [])) == {"BEEF"} and len(mf[0x13]) >= 10
+    for fid in (0x11, 0x12):
+        assert not [d for d in mf.get(fid, []) if d], f"master reported bad {fid:#x}: {mf[fid][:3]}"
+    for fid in (0x05, 0x06):
+        assert not [d for d in sf.get(fid, []) if d], f"slave reported bad {fid:#x}: {sf[fid][:3]}"
+
+
+SOAK_CYCLE = 80   # ms: 4 slots of 20 ms
+
+
+def start_soak_schedule(m, s):
+    """Four 8-byte frames in 20 ms slots, two each way (about 1/3 bus load at 19200).
+    Master publishes 0x01, 0x02; slave answers 0x11, 0x12. Timestamps on both."""
+    for d in (m, s):
+        d.cmd("S1")
+        assert d.cmd("Z1") == b"\r"
+    s.cmd("L")
+    replies = [s.cmd(r) for r in ("r0018", "r0028", "t0118" + payload(0x11, 8),
+                                  "t0128" + payload(0x12, 8))]
+    m.cmd("O")
+    replies += [m.cmd(f"T0{fid:02X}140E08" + payload(fid, 8)) for fid in (1, 2)]
+    replies += [m.cmd(f"R0{fid:02X}140E08") for fid in (0x11, 0x12)]
+    assert_acked(*replies)
+    s.start()
+    m.start()
+    time.sleep(0.5)
+    m.drain()
+    s.drain()
+
+
+def log_for(m, s, seconds):
+    """Read both dongles continuously, as a logger would -> (master rows, slave rows, PC seconds).
+    Rows are (id, DATA_HEX, device ms); a cut first line or a malformed line fails."""
+    m.drain()   # frames from before the window must not be counted in it
+    s.drain()
+    mbuf, sbuf = b"", b""
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < seconds:
+        time.sleep(0.1)
+        mbuf += m.ser.read(m.ser.in_waiting)
+        sbuf += s.ser.read(s.ser.in_waiting)
+    wall = time.perf_counter() - t0
+    for d in (m, s):
+        d.cmd("Z0")
+    out = []
+    for who, buf in (("master", mbuf), ("slave", sbuf)):
+        lines = [l for l in buf.split(b"\r")[:-1] if l]
+        got = stamped(b"\r".join(lines) + b"\r")
+        assert len(got) == len(lines), f"{who}: {len(lines) - len(got)} malformed lines"
+        out.append(got)
+    return out[0], out[1], wall
+
+
+def steps_ms(rows, fid):
+    stamps = [t for i, _, t in rows if i == fid]
+    return [(b - a) % 60000 for a, b in zip(stamps, stamps[1:])]
+
+
+def test_long_run_no_lost_frames(pair):
+    """Soak test, skipped unless LUC_SOAK_S is set (seconds, e.g. 600).
+
+    The schedule repeats every cycle, so every frame of an id must follow the one
+    before by the same step: a step near 2x is a lost frame, near 0 a duplicate.
+    Steps are compared with their median, not the configured cycle, so the test
+    still finds lost frames while slot timing and timestamps are off (see the two
+    xfail tests below)."""
+    seconds = float(os.environ.get("LUC_SOAK_S", "0"))
+    if seconds <= 0:
+        pytest.skip("soak test: set LUC_SOAK_S=<seconds> to run")
+    m, s = pair
+    start_soak_schedule(m, s)
+    mrows, srows, wall = log_for(m, s, seconds)
+    for who, rows, ids in (("slave", srows, (0x01, 0x02)), ("master", mrows, (0x11, 0x12))):
+        for fid in ids:
+            assert {d for i, d, _ in rows if i == fid} == {payload(fid, 8)}, f"{who} {fid:#x}: wrong data"
+            st = steps_ms(rows, fid)
+            med = sorted(st)[len(st) // 2]
+            bad = [x for x in st if not 0.85 * med <= x <= 1.15 * med]
+            assert not bad, f"{who} {fid:#x}: {len(bad)} of {len(st)} steps off the {med} ms median, e.g. {bad[:10]}"
+            assert len(st) + 1 >= wall * 1000 / SOAK_CYCLE * 0.9, f"{who} {fid:#x}: only {len(st) + 1} frames"
+    for d in (m, s):    # still answers commands while the bus streams
+        assert [l for l in ack(d.cmd("v")) if l.startswith(b"v")], "no version reply"
+
+
+@pytest.mark.xfail(strict=True, reason="3.12: 20 ms slots come out 19 or 20 ms, the 80 ms cycle "
+                                       "77.6 ms (measured with a logic analyzer)")
+def test_schedule_period_matches_config(pair):
+    """Measured with the PC clock: frames per second must match the configured slots
+    within 1% (LIN 2.2A allows the master clock 0.5%). Counting frames in 20 s is
+    good to about 0.4%: one frame in 250."""
+    m, s = pair
+    start_soak_schedule(m, s)
+    mrows, srows, wall = log_for(m, s, 20)
+    for who, rows, fid in (("slave", srows, 0x01), ("master", mrows, 0x11)):
+        n = sum(1 for i, _, _ in rows if i == fid)
+        period = wall * 1000 / n
+        assert abs(period - SOAK_CYCLE) <= SOAK_CYCLE * 0.01, f"{who} {fid:#x}: {period:.2f} ms per cycle"
+
+
+@pytest.mark.xfail(strict=True, reason="3.12: the ms tick stops while a node transmits inside an "
+                                       "interrupt, so Z1 stamps on master and answering slave run 10-13% short "
+                                       "(logic analyzer: 77.6 ms cycle, stamps 67.5 / 70.1)")
+def test_timestamps_match_pc_clock(pair):
+    """'Z1' timestamps on a master and on an answering slave must advance with real
+    time (within 1% of the PC clock). A monitor is not affected."""
+    m, s = pair
+    start_soak_schedule(m, s)
+    mrows, srows, wall = log_for(m, s, 20)
+    for who, rows, fid in (("slave", srows, 0x01), ("master", mrows, 0x11)):
+        n = sum(1 for i, _, _ in rows if i == fid)
+        pc = wall * 1000 / n
+        st = steps_ms(rows, fid)
+        dev = sum(st) / len(st)
+        assert abs(dev - pc) <= pc * 0.01, f"{who} {fid:#x}: stamps {dev:.2f} ms per cycle, PC {pc:.2f}"
 
 
 # --------------------------------------------------------------------------- #
