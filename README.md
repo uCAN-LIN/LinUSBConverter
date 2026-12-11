@@ -1,7 +1,7 @@
 # USB LIN Converter (uLC)
 
 [![Buy on Tindie](https://img.shields.io/badge/Tindie-Buy_USB_LIN_Converter-fb5b1b?logo=tindie&logoColor=white)](https://www.tindie.com/products/lll7/usb-lin-converter/)
-[![Buy on Lectronz](https://img.shields.io/badge/Lectronz-Buy_in_EU-5468ff)](https://lectronz.com/stores/ucandevices)
+[![Buy on Lectronz](https://img.shields.io/badge/Lectronz-Buy_in_EU-5468ff)](https://lectronz.com/products/usb-lin-converter)
 [![Product page](https://img.shields.io/badge/docs-ucandevices.github.io-1f6feb)](https://ucandevices.github.io/ulc.html)
 [![CI](https://github.com/uCAN-LIN/LinUSBConverter/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/uCAN-LIN/LinUSBConverter/actions/workflows/ci.yml)
 
@@ -13,7 +13,7 @@
 
 The **USB LIN Converter (uLC)** is a small open-source USB dongle (STM32F042, ~31 × 18 mm) that lets a PC act as a LIN bus master, slave or passive monitor. It enumerates as a USB CDC virtual COM port and speaks an SLCAN-style ASCII protocol, so it bridges into Linux SocketCAN via `slcand` and works with parts of can-utils.
 
-A commercial automotive LIN analyzer typically costs hundreds to thousands of euros. This one is around **$27** on [Tindie](https://www.tindie.com/products/lll7/usb-lin-converter/).
+A commercial automotive LIN analyzer typically costs hundreds to thousands of euros; the uLC is a low-cost, fully open alternative.
 
 The LIN protocol implementation is based on [openLIN](https://github.com/open-LIN).
 
@@ -43,9 +43,9 @@ The LIN protocol implementation is based on [openLIN](https://github.com/open-LI
 | Where | Region | Link |
 |---|---|---|
 | **Tindie** | Worldwide | https://www.tindie.com/products/lll7/usb-lin-converter/ |
-| **Lectronz** | EU | https://lectronz.com/stores/ucandevices |
-| **Elty** | Poland / EU | https://elty.pl/ |
-| **Kamami** | Poland / EU | https://kamami.pl/ |
+| **Lectronz** | EU | https://lectronz.com/products/usb-lin-converter |
+| **Elty** | Poland / EU | https://elty.pl/pl/p/Konwerter-magistrali-LIN-na-USB-LUC-TJA1028-/3705 |
+| **Kamami** | Poland / EU | https://kamami.pl/konwertery-can/580287-luc-konwerter-usb-magistrala-lin-5906623421145.html |
 
 ---
 
@@ -262,7 +262,7 @@ On Windows PowerShell set the variables with `$env:LUC_MASTER_PORT="COM3"` etc.
 ## FAQ
 
 **What is the cheapest USB LIN bus converter that works on Linux?**
-The uCanDevices USB LIN Converter (uLC) is an open source dongle around $27 that enumerates as a USB CDC virtual COM port on Linux, macOS and Windows. It uses an SLCAN-style ASCII protocol so it bridges into SocketCAN via `slcand`.
+The uCanDevices USB LIN Converter (uLC) is a low-cost open source dongle that enumerates as a USB CDC virtual COM port on Linux, macOS and Windows. It uses an SLCAN-style ASCII protocol so it bridges into SocketCAN via `slcand`.
 
 **Does it support master and slave mode?**
 Yes - monitor (full reception plus single-frame transmission), master (up to 16 scheduled slots) and slave (up to 16 slots for slave simulation). Modes are selected with the `O`, `L` and `l` commands.
