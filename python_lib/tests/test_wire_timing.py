@@ -20,7 +20,7 @@ import time
 
 import pytest
 
-from test_firmware_protocol import Dongle, assert_acked, pair, payload  # noqa: F401  (pair is a fixture)
+from test_firmware_protocol import Dongle, assert_acked, frames, pair, payload, start_bus  # noqa: F401  (pair is a fixture)
 
 BAUDS = {"S1": 19200, "S2": 9600}
 
@@ -34,8 +34,9 @@ class Analyzer:
         self.channel = int(os.environ.get("LUC_SALEAE_CH", "0"))
         self.rate = int(os.environ.get("LUC_SALEAE_RATE", "4000000"))
 
-    def capture(self, seconds):
-        """Capture the LIN line -> Wire (digital transitions)."""
+    def capture(self, seconds, during=None):
+        """Capture the LIN line -> Wire (digital transitions). ``during()`` runs
+        while the analyzer records."""
         a = self.automation
         cfg = a.LogicDeviceConfiguration(enabled_digital_channels=[self.channel],
                                          digital_sample_rate=self.rate)
@@ -44,6 +45,8 @@ class Analyzer:
             capture_configuration=a.CaptureConfiguration(
                 capture_mode=a.TimedCaptureMode(duration_seconds=seconds)))
         try:
+            if during:
+                during()
             cap.wait()
             with tempfile.TemporaryDirectory() as d:
                 cap.export_raw_data_csv(directory=d, digital_channels=[self.channel])
@@ -109,13 +112,15 @@ class Wire:
             return None
         return sum(self.level(start + (n + 1.5) * bit) << n for n in range(8))
 
-    def frames(self, bit):
-        """Every complete LIN frame: break, sync, PID and the bytes after it."""
+    def frames(self, bit, last=False):
+        """Every complete LIN frame: break, sync, PID and the bytes after it.
+        ``last``: include the frame after the last break (it may be cut by the
+        capture end, so only where the bus goes quiet before that)."""
         t, v, out = self.t, self.v, []
         breaks = [(t[i], t[i + 1]) for i in range(1, len(t) - 1)      # 0: capture start, may cut a break
                   if v[i] == 0 and t[i + 1] - t[i] >= 11 * bit]
         for n, (b0, b1) in enumerate(breaks):
-            nxt = breaks[n + 1][0] if n + 1 < len(breaks) else None
+            nxt = breaks[n + 1][0] if n + 1 < len(breaks) else (float("inf") if last else None)
             if nxt is None:
                 break                       # last frame may be cut by the capture end
             sync = self.falling_after(b1)
@@ -140,7 +145,7 @@ class Wire:
             out.append({
                 "break": b0, "break_len": b1 - b0, "delimiter": sync - b1,
                 "sync": sync, "sync_edges": self.falling_between(sync, sync + 9 * bit),
-                "id": pid & 0x3F, "header_end": pid_start + 10 * bit,
+                "id": pid & 0x3F, "pid": pid, "header_end": pid_start + 10 * bit,
                 "data": data, "end": (data[-1][0] if data else pid_start) + 10 * bit,
             })
         return out
@@ -151,7 +156,11 @@ def span8(edges):
     return (edges[4] - edges[0]) / 8 if len(edges) >= 5 else None
 
 
-def run_and_capture(analyzer, m, s, speed, master_rows, slave_rows, seconds=2.0):
+def run_and_capture(analyzer, m, s, speed, master_rows, slave_rows, seconds=2.0, both=(), reports=None):
+    """Run the schedule and capture the wire. ``both``: commands for both converters
+    first (e.g. a checksum mode). ``reports``: a dict that gets each side's frame reports."""
+    for c in both:
+        assert_acked(m.cmd(c), s.cmd(c))
     s.cmd(speed)
     s.cmd("L")
     replies = [s.cmd(r) for r in slave_rows]
@@ -163,10 +172,11 @@ def run_and_capture(analyzer, m, s, speed, master_rows, slave_rows, seconds=2.0)
     m.start()
     time.sleep(0.3)
     wire = analyzer.capture(seconds)
-    for d in (m, s):
-        d.cmd("C")
+    for name, d in (("master", m), ("slave", s)):
+        buf = d.cmd("C") + d.drain()           # the reply to 'C' holds the first reports
         d.cmd("S1")   # a custom baud rate would outlive the test
-        d.drain()
+        if reports is not None:
+            reports[name] = buf
     return wire
 
 
@@ -265,3 +275,121 @@ def test_slot_timing_on_wire(analyzer, pair, slot_ms):
     mean = statistics.mean(gaps)
     assert worst <= 0.25, f"slot {slot_ms} ms: worst {worst:.3f} ms off"
     assert abs(mean - slot_ms) <= slot_ms * 0.001, f"slot {slot_ms} ms: mean {mean:.3f} ms"
+
+
+# --------------------------------------------------------------------------- #
+# What is on the wire
+# --------------------------------------------------------------------------- #
+def lin_pid(fid):
+    """Protected identifier: P0 = ID0^ID1^ID2^ID4, P1 = !(ID1^ID3^ID4^ID5)."""
+    b = [(fid >> n) & 1 for n in range(6)]
+    return fid | (b[0] ^ b[1] ^ b[2] ^ b[4]) << 6 | (1 - (b[1] ^ b[3] ^ b[4] ^ b[5])) << 7
+
+
+def lin_checksum(data, pid=None):
+    """Inverted 8-bit sum with carry; enhanced (LIN 2.x) includes the PID, classic does not."""
+    total = 0
+    for x in ([pid] if pid is not None else []) + list(data):
+        total += x
+        if total > 0xFF:
+            total -= 0xFF
+    return ~total & 0xFF
+
+
+def test_lin_reference_values():
+    """The reference functions match the LIN 2.2A spec (PID table, checksum
+    example), so the wire test does not just repeat the firmware's code."""
+    assert [lin_pid(i) for i in (0x00, 0x01, 0x3C, 0x3D, 0x3F)] == [0x80, 0xC1, 0x3C, 0x7D, 0xBF]
+    assert lin_checksum([0x4A, 0x55, 0x93, 0xE5]) == 0xE6
+    assert lin_checksum([0x55, 0x93, 0xE5], pid=0x4A) == 0xE6
+    assert lin_checksum([0xFF] * 8) == 0x00
+
+
+@pytest.mark.parametrize("mode", ["r30", "r31", "r32"])
+def test_wire_content_matches_spec_and_reports(analyzer, pair, mode):
+    """Decode every frame on the wire independently of the firmware: PID parity,
+    data and checksum (enhanced with the PID; classic for r31 and always for the
+    diagnostic frames 0x3C/0x3D; r32 sends enhanced). Then each converter must
+    report exactly the data that was on the wire. Both converters run the same
+    code, so the protocol tests cannot see a checksum or parity that is wrong on
+    both sides; the analyzer can. 0xFF bytes force carries in the sum."""
+    m, s = pair
+    sent = {0x01: "A5", 0x02: "FF" * 8, 0x07: payload(7, 7), 0x3C: payload(0x3C, 8),
+            0x11: "80FF7F01", 0x12: "FF" * 8, 0x3D: payload(0x3D, 8)}
+    by_master = (0x01, 0x02, 0x07, 0x3C)
+    row = lambda kind, i: f"{kind}0{i:02X}{len(sent[i]) // 2}" + (sent[i] if kind == "t" else "")  # noqa: E731
+    master_rows = [row("t" if i in by_master else "r", i) for i in sent]
+    slave_rows = [row("r" if i in by_master else "t", i) for i in sent]
+    reports = {}
+    wire = run_and_capture(analyzer, m, s, "S1", master_rows, slave_rows, both=[mode], reports=reports)
+    decoded = wire.frames(1 / 19200)
+    assert len(decoded) >= 4 * len(sent), f"only {len(decoded)} frames decoded"
+    for f in decoded:
+        fid = f["id"]
+        assert fid in sent, f"unexpected id {fid:#x} on the wire"
+        assert f["pid"] == lin_pid(fid), f"id {fid:#x}: PID {f['pid']:#04x}, expected {lin_pid(fid):#04x}"
+        data = bytes(v for _, v in f["data"])
+        assert data[:-1].hex().upper() == sent[fid], f"id {fid:#x}: {data.hex()} on the wire"
+        classic = mode == "r31" or fid in (0x3C, 0x3D)
+        want = lin_checksum(data[:-1], None if classic else lin_pid(fid))
+        assert data[-1] == want, f"id {fid:#x} {mode}: checksum {data[-1]:#04x}, expected {want:#04x} " \
+                                 f"({'classic' if classic else 'enhanced'})"
+    missing = set(sent) - {f["id"] for f in decoded}
+    assert not missing, f"ids never on the wire: {sorted(missing)}"
+    (mf, mjunk), (sf, sjunk) = frames(reports["master"]), frames(reports["slave"])
+    assert not mjunk and not sjunk, (mjunk, sjunk)
+    for fid in sent:
+        side = sf if fid in by_master else mf
+        assert set(side.get(fid, [])) == {sent[fid]}, f"id {fid:#x}: reported {set(side.get(fid, []))}"
+
+
+def test_bus_quiet_when_not_scheduled(analyzer, pair):
+    """A converter left on a real bus must not disturb it. The master runs, then
+    'C': the last frame must be complete and nothing may follow. Then, with
+    nothing scheduled, commands that do not send by themselves (closing and
+    opening the USB port, speeds, modes without rows, slave rows with no master,
+    an empty master table, checksum and timestamp modes, version and serial
+    queries) must leave the line idle: no edge at all."""
+    m, s = pair
+    stopped = []
+
+    def sequence():
+        start_bus(m, s, "S1", ["t0011A5", "r0112"], ["r0011", "t0112BEEF"])
+        time.sleep(0.5)
+        for d in (m, s):
+            d.cmd("C")
+        stopped.append(time.perf_counter())
+        time.sleep(0.2)
+        for d in (m, s):
+            d.ser.close()
+            time.sleep(0.1)
+            d.ser.open()
+        for d in (m, s):
+            for c in ("S2", "S1", "t044B00", "S1", "O", "C", "L", "C", "l", "C",
+                      "r31", "r32", "r30", "Z1", "Z0", "v", "V", "N"):
+                d.cmd(c)
+        s.cmd("L")
+        assert_acked(s.cmd("t0112BEEF"), s.cmd("r0011"))  # waits for headers that never come
+        s.start()
+        time.sleep(0.3)
+        m.cmd("O")
+        m.start()                                        # empty table: nothing to send
+        time.sleep(0.3)
+        for d in (m, s):
+            d.cmd("C")
+            d.drain()
+        stopped.append(time.perf_counter())
+
+    wire = analyzer.capture(4.0, during=sequence)
+    bit = 1 / 19200
+    decoded = wire.frames(bit, last=True)
+    assert len(decoded) >= 10, f"only {len(decoded)} frames before 'C'"
+    last = decoded[-1]
+    assert len(last["data"]) == {0x01: 2, 0x11: 3}[last["id"]], f"last frame cut: {last}"
+    # the export starts and ends with a row at the capture's edges: count level changes only
+    changes = [x for i, x in enumerate(wire.t) if i and wire.v[i] != wire.v[i - 1]]
+    after = [x for x in changes if x > last["end"] + bit]
+    assert not after, f"{len(after)} edges after the last frame, first " \
+                      f"{(after[0] - last['end']) * 1000:.1f} ms after it"
+    assert wire.v[-1] == 1, "line left dominant (low)"
+    assert stopped[1] - stopped[0] > 1.0, "idle part of the sequence too short"
